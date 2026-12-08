@@ -15,9 +15,16 @@
 #include "translator.h"
 
 int main(int argc, char *argv[]) {
+    // Set before QGuiApplication is constructed: Qt's QDesktopUnixServices
+    // registers the app ID with the host portal when it is created, and only
+    // sends org.freedesktop.host.portal.Registry.Register once if the desktop
+    // file name is already known there. Setting it afterwards makes both the
+    // queued retry and the portal service watcher fire Register on the same
+    // connection, and the portal rejects the second call with "Connection
+    // already associated with an application ID" on every launch.
+    QGuiApplication::setDesktopFileName(QStringLiteral("omacalc"));
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("omacalc"));
-    app.setDesktopFileName(QStringLiteral("omacalc"));
     app.setWindowIcon(QIcon::fromTheme(QStringLiteral("omacalc")));
 
     QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/iAWriterMonoS-Regular.ttf"));
