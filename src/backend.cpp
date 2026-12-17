@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QLocale>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QTextStream>
@@ -643,4 +644,50 @@ void Backend::watchOmarchyTheme() {
         m_themeWatcher.addPath(themeDir);
     if (QFile::exists(colorsPath))
         m_themeWatcher.addPath(colorsPath);
+}
+
+namespace {
+// Runs hyprctl without waiting, and without its "ok" in the app's output.
+void runHyprctl(const QStringList &arguments) {
+    QProcess process;
+    process.setProgram(QStringLiteral("hyprctl"));
+    process.setArguments(arguments);
+    process.setStandardOutputFile(QProcess::nullDevice());
+    process.setStandardErrorFile(QProcess::nullDevice());
+    process.startDetached();
+}
+}
+
+void Backend::requestWindowSize(int width, int height) {
+    if (width <= 0 || height <= 0 || qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE"))
+        return;
+    // The window is found by this process's id, so nothing has to look up
+    // its address first.
+    const QString window = QStringLiteral("pid:%1").arg(QCoreApplication::applicationPid());
+    const QString resize = QStringLiteral("hl.dsp.window.resize({ window = \"%1\", x = %2, y = %3 })")
+                               .arg(window).arg(width).arg(height);
+
+    auto *process = new QProcess(this);
+    connect(process, &QProcess::finished, this,
+            [process, window, width, height](int exitCode, QProcess::ExitStatus status) {
+        const bool done = status == QProcess::NormalExit && exitCode == 0
+            && process->readAllStandardOutput().trimmed() == "ok";
+        process->deleteLater();
+        // Centered again, so a window that grew does not hang off the screen.
+        if (done) {
+            runHyprctl({QStringLiteral("dispatch"),
+                        QStringLiteral("hl.dsp.window.center({ window = \"%1\" })").arg(window)});
+            return;
+        }
+        // A Hyprland without the Lua API takes the older dispatchers.
+        runHyprctl({QStringLiteral("--batch"),
+                    QStringLiteral("dispatch resizewindowpixel exact %1 %2,%3; dispatch centerwindow")
+                        .arg(width).arg(height).arg(window)});
+    });
+    // Without hyprctl there is nothing to ask.
+    connect(process, &QProcess::errorOccurred, process, [process](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            process->deleteLater();
+    });
+    process->start(QStringLiteral("hyprctl"), {QStringLiteral("dispatch"), resize});
 }

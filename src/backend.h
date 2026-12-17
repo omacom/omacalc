@@ -42,6 +42,11 @@ public:
     // Launch size for the current text scale. Not a live binding: the window
     // reads it once, and a later scale change waits until the next launch.
     Q_INVOKABLE QVariantMap defaultWindowSize() const;
+    // Asks the compositor to resize and center the window. Wayland leaves
+    // the size of a window to the compositor, and Hyprland keeps a floating
+    // window's size whatever the app sets, so on Hyprland this goes through
+    // hyprctl. Elsewhere it does nothing and the window's own resize stands.
+    Q_INVOKABLE void requestWindowSize(int width, int height);
 
 signals:
     void calculationChanged();

@@ -2,6 +2,15 @@
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
         <file alias="CalcButton.qml">CalcButton.qml</file>
+        <file alias="ModeBar.qml">ModeBar.qml</file>
+        <file alias="ScientificPage.qml">ScientificPage.qml</file>
+        <file alias="GraphPage.qml">GraphPage.qml</file>
+        <file alias="IntegralPage.qml">IntegralPage.qml</file>
+        <file alias="GraphCanvas.qml">GraphCanvas.qml</file>
+        <file alias="ExpressionField.qml">ExpressionField.qml</file>
+        <file alias="SolverPage.qml">SolverPage.qml</file>
+        <file alias="UnitsPage.qml">UnitsPage.qml</file>
+        <file alias="ProgrammerPage.qml">ProgrammerPage.qml</file>
         <file alias="i18n/ar.json">i18n/ar.json</file>
         <file alias="i18n/bg.json">i18n/bg.json</file>
         <file alias="i18n/bn.json">i18n/bn.json</file>
