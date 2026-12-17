@@ -3,6 +3,8 @@
 #include <QObject>
 #include <QVariant>
 
+#include "omarchytextscale.h"
+
 #include <functional>
 
 class QDBusVariant;
@@ -15,10 +17,6 @@ public:
 
     bool darkMode() const { return m_darkMode; }
     qreal textScale() const { return m_textScale; }
-
-    // Portal text-scaling-factor, clamped to the range GNOME allows.
-    // *known is set only when value is a positive number.
-    static qreal normalizedTextScale(const QVariant &value, bool *known);
 
 signals:
     void darkModeChanged(bool darkMode);
@@ -35,12 +33,11 @@ private:
     void requestPortalSetting(const QString &nameSpace, const QString &key,
                               std::function<void(const QVariant &)> handler);
     void requestPortalDarkMode();
-    void requestPortalTextScale();
-    void readInitialTextScale();
     bool qtDarkMode(bool *known) const;
     void setDarkMode(bool darkMode);
     void setTextScale(qreal textScale);
 
     bool m_darkMode = true;
     qreal m_textScale = 1.0;
+    OmarchyTextScale m_omarchyTextScale;
 };

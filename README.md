@@ -38,8 +38,8 @@ Everything works from the keyboard too:
 - `Ctrl+V` or `Super+V` pastes a number, with or without separators.
 
 Colors follow the current Omarchy theme (`~/.local/state/omarchy/current/theme/colors.toml`)
-and re-tint live when the theme changes. Text follows the desktop text size —
-`omarchy display text size`, or GNOME's `text-scaling-factor`.
+and re-tint live when the theme changes. Text follows Omarchy's
+`omarchy display text size` setting.
 
 ## Requirements
 
