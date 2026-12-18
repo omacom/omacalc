@@ -19,9 +19,10 @@ int main(int argc, char *argv[]) {
     // (qtengine on Omarchy) would only add QtWidgets, KF6 and a portal read.
     qputenv("QT_QPA_PLATFORMTHEME", "generic");
 
+    // Let Qt register the app ID before portal settings reads claim the D-Bus connection.
+    QGuiApplication::setDesktopFileName(QStringLiteral("omacalc"));
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("omacalc"));
-    app.setDesktopFileName(QStringLiteral("omacalc"));
     app.setWindowIcon(QIcon::fromTheme(QStringLiteral("omacalc")));
 
     QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/iAWriterMonoS-Regular.ttf"));
