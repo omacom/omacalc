@@ -369,6 +369,16 @@ private slots:
         QCOMPARE(clipboard->text(), QStringLiteral("1.234"));
     }
 
+    void pastesScientificNotationWithLocalizedDecimalPoint() {
+        Backend calculator(nullptr, QLocale(QStringLiteral("ar_EG")));
+        auto *clipboard = QGuiApplication::clipboard();
+        clipboard->setText(QStringLiteral("1٫5e+20"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("1٫5e+20"));
+        calculator.copyResult();
+        QCOMPARE(clipboard->text(), QStringLiteral("1.5e+20"));
+    }
+
     void evaluatesTokens() {
         bool ok = false;
         QCOMPARE(Backend::evaluateTokens({"2", "+", "3", "×", "4"}, &ok), 14.0);

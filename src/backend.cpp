@@ -495,6 +495,7 @@ void Backend::pasteNumber() {
         QString local = text;
         if (!separator.isEmpty() && grouped.match(text).hasMatch())
             local.remove(separator);
+        local.replace(QLatin1Char('e'), m_numberLocale.exponential(), Qt::CaseInsensitive);
         value = m_numberLocale.toDouble(local, &ok);
     }
     if (!ok) {
