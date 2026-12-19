@@ -84,7 +84,7 @@ ApplicationWindow {
                 backend.pressKey("backspace");
             } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Delete) {
                 backend.pressKey("clear");
-            } else if (event.text === "," || event.text === ".") {
+            } else if (event.text === "," || event.text === "." || event.text === backend.decimalPoint) {
                 backend.pressKey(".");
             } else if (event.text === "s" || event.text === "S") {
                 backend.pressKey("sign");
@@ -176,7 +176,7 @@ ApplicationWindow {
                     { label: "3", key: "3", kind: "number" },
                     { label: "+", key: "+", kind: "operator" },
                     { label: "0", key: "0", kind: "number" },
-                    { label: ".", key: ".", kind: "number" },
+                    { label: backend.decimalPoint, key: ".", kind: "number" },
                     { label: "", key: "backspace", kind: "number", icon: "backspace" },
                     { label: "=", key: "=", kind: "equals" }
                 ]
