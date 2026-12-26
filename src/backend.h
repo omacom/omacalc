@@ -6,6 +6,10 @@
 #include <QString>
 #include <QStringList>
 #include <QVariantMap>
+#include <functional>
+#include <optional>
+
+class QSettings;
 
 class Backend : public QObject {
     Q_OBJECT
@@ -42,6 +46,10 @@ public:
     Q_INVOKABLE void pressKey(const QString &key);
     Q_INVOKABLE void copyResult() const;
     Q_INVOKABLE void pasteNumber();
+    // Memory survives launches. m+ adds the current value, mr recalls it, mc clears it.
+    Q_INVOKABLE void memoryAdd();
+    Q_INVOKABLE void memoryRecall();
+    Q_INVOKABLE void memoryClear();
     // Launch size for the current text scale. Not a live binding: the window
     // reads it once, and a later scale change waits until the next launch.
     Q_INVOKABLE QVariantMap defaultWindowSize() const;
@@ -70,10 +78,12 @@ private:
     void loadOmarchyTheme();
     void watchOmarchyTheme();
     void discardSavedWindowGeometry();
+    bool withMemory(const std::function<void(QSettings &)> &change);
 
     QLocale m_numberLocale;
     QStringList m_tokens;
     QString m_entry;
+    std::optional<double> m_recalledValue;
     QString m_result;
     double m_resultValue = 0;
     QString m_evaluatedExpression;
