@@ -72,17 +72,13 @@ struct DigitGrouping {
 
 // Probe Qt's locale formatting so locales with non-uniform grouping (such as
 // Indian 3,2 grouping) come directly from CLDR data instead of hardcoded lists.
-DigitGrouping digitGroupingFor(const QLocale &locale) {
+DigitGrouping digitGroupingFor(QLocale locale) {
     const QString separator = locale.groupSeparator();
     if (separator.isEmpty())
         return {};
 
-    QLocale probe = locale;
-    QLocale::NumberOptions options = probe.numberOptions();
-    options.setFlag(QLocale::OmitGroupSeparator, false);
-    probe.setNumberOptions(options);
-
-    const QStringList groups = probe.toString(1234567890LL).split(separator);
+    locale.setNumberOptions(locale.numberOptions() & ~QLocale::OmitGroupSeparator);
+    const QStringList groups = locale.toString(1234567890LL).split(separator);
     if (groups.size() < 2)
         return {3, 3};
 
@@ -506,7 +502,7 @@ QString Backend::displayNumber(const QString &number) const {
     if (end > start && end < number.size() && number.at(end) == QLatin1Char('.'))
         formatted.replace(end, 1, decimalPoint());
     const QString separator = m_numberLocale.groupSeparator();
-    if (!separator.isEmpty() && m_primaryGroupSize > 0 && m_secondaryGroupSize > 0) {
+    if (!separator.isEmpty()) {
         for (int i = end - m_primaryGroupSize; i > start; i -= m_secondaryGroupSize)
             formatted.insert(i, separator);
     }
@@ -532,58 +528,25 @@ void Backend::pasteNumber() {
     bool ok = false;
     double value = text.toDouble(&ok);
     if (!ok) {
-        const QString separator = m_numberLocale.groupSeparator();
         QString local = text;
-        if (!separator.isEmpty() && m_primaryGroupSize > 0 && m_secondaryGroupSize > 0) {
-            const QString escapedSep = QRegularExpression::escape(separator);
-            const QString dec = decimalPoint();
-            const QString fractionPattern = dec.isEmpty()
-                ? QString()
-                : QStringLiteral("(?:%1\\p{Nd}*)?").arg(QRegularExpression::escape(dec));
-
-            QStringList signAlternatives{QStringLiteral("\\+"), QStringLiteral("-")};
-            QString negSign = m_numberLocale.negativeSign();
-            negSign.replace(minusSign, QStringLiteral("-"));
-            if (!negSign.isEmpty() && negSign != QStringLiteral("-"))
-                signAlternatives << QRegularExpression::escape(negSign);
-            const QString posSign = m_numberLocale.positiveSign();
-            if (!posSign.isEmpty() && posSign != QStringLiteral("+"))
-                signAlternatives << QRegularExpression::escape(posSign);
-            const QString signPattern = QStringLiteral("(?:%1)?")
-                .arg(signAlternatives.join(QLatin1Char('|')));
-
-            QStringList expAlternatives{QStringLiteral("[eE]")};
-            const QString expSymbol = m_numberLocale.exponential();
-            if (!expSymbol.isEmpty()
-                    && expSymbol.compare(QStringLiteral("e"), Qt::CaseInsensitive) != 0)
-                expAlternatives << QRegularExpression::escape(expSymbol);
-            const QString exponentPattern = QStringLiteral("(?:(?:%1)%2\\p{Nd}+)?")
-                .arg(expAlternatives.join(QLatin1Char('|')), signPattern);
-
-            const QRegularExpression localeGrouped(
-                QStringLiteral("^%1\\p{Nd}{1,%2}(?:%3\\p{Nd}{%2})*%3\\p{Nd}{%4}%5%6$")
-                    .arg(signPattern,
-                         QString::number(m_secondaryGroupSize),
-                         escapedSep,
-                         QString::number(m_primaryGroupSize),
-                         fractionPattern,
-                         exponentPattern),
-                QRegularExpression::UseUnicodePropertiesOption);
-            bool matched = localeGrouped.match(text).hasMatch();
-            if (!matched && (m_primaryGroupSize != 3 || m_secondaryGroupSize != 3)) {
-                const QRegularExpression standardGrouped(
-                    QStringLiteral("^%1\\p{Nd}{1,3}(?:%2\\p{Nd}{3})+%3%4$")
-                        .arg(signPattern, escapedSep, fractionPattern, exponentPattern),
-                    QRegularExpression::UseUnicodePropertiesOption);
-                matched = standardGrouped.match(text).hasMatch();
-            }
-            if (matched)
-                local.remove(separator);
-        }
         local.replace(QLatin1Char('e'), m_numberLocale.exponential(), Qt::CaseInsensitive);
-        QLocale parseLocale = m_numberLocale;
-        parseLocale.setNumberOptions(parseLocale.numberOptions() | QLocale::RejectGroupSeparator);
-        value = parseLocale.toDouble(local, &ok);
+        value = m_numberLocale.toDouble(local, &ok);
+
+        // Qt validates the locale's own grouping. Also accept groups of three
+        // where the locale expects a different width or skips small numbers.
+        const QString separator = m_numberLocale.groupSeparator();
+        if (!ok && !separator.isEmpty() && local.contains(separator)) {
+            const QString sign = QStringLiteral("(?:[+-]|%1|%2)?")
+                .arg(QRegularExpression::escape(m_numberLocale.negativeSign().replace(minusSign, QStringLiteral("-"))),
+                     QRegularExpression::escape(m_numberLocale.positiveSign()));
+            const QRegularExpression grouped(
+                QStringLiteral("^%1\\p{Nd}{1,3}(?:%2\\p{Nd}{3})+(?:%3\\p{Nd}*)?(?:%4%1\\p{Nd}+)?$")
+                    .arg(sign, QRegularExpression::escape(separator),
+                         QRegularExpression::escape(decimalPoint()),
+                         QRegularExpression::escape(m_numberLocale.exponential())));
+            if (grouped.match(local).hasMatch())
+                value = m_numberLocale.toDouble(local.remove(separator), &ok);
+        }
     }
     if (!ok) {
         text.remove(QLatin1Char(' '));
