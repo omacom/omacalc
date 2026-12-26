@@ -1,6 +1,7 @@
 #include <QClipboard>
 #include <QElapsedTimer>
 #include <QGuiApplication>
+#include <QLocale>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -213,8 +214,8 @@ public:
             "1e10000", "1e-10000", "9.999999999999995e9999", "1e9999", "1e-9999",
             "0.1000000000000000001", "123456789012345678901234567890",
             "3.14159265358979323846264338327950288", "-0", "+5", ".5", "5.", "1e", "inf", "NaN",
-            "0x1F", "1 000", "12,34", "1,2345", "٣", "1e999999999", "0e5", "00012", "-.5",
-            "1.7976931348623157e308", "4.9e-324", "\t7\n", "1,234,5", "--5", "2.5e-3",
+            "0x1F", "1 000", "12,34", "1,2345", "+1,234", "1,234e5", "٣",
+            "1e999999999", "0e5", "00012", "-.5", "1.7976931348623157e308", "4.9e-324", "\t7\n", "1,234,5", "--5", "2.5e-3",
             "0.333333333333333333333333333333333333333", "9.99999999999999e9999",
             "-9.99999999999999e+9999", "9.999999999999995e-10000", "-1e-9999", "1.0e-10000",
             "99999999999999.95", "0.0000099999999999999995"};
@@ -290,7 +291,8 @@ std::optional<mpq_class> exactValue(const Backend &calculator) {
 }
 
 std::optional<Failure> run(const QList<Action> &actions, Stats *stats = nullptr) {
-    Backend calculator;
+    // The model groups with commas, whatever the desktop's numeric locale.
+    Backend calculator(nullptr, QLocale::c());
     reference::Calculator model;
     QClipboard *clipboard = QGuiApplication::clipboard();
 
@@ -455,7 +457,7 @@ private slots:
     void holdsArithmeticIdentities() {
         const quint64 seed = environmentNumber("OMACALC_FUZZ_SEED", 1);
         const quint64 rounds = environmentNumber("OMACALC_FUZZ_SEQUENCES", 6000) / 6;
-        Backend calculator;
+        Backend calculator(nullptr, QLocale::c());
         const auto after = [&calculator](const QString &keys) {
             return displayAfter(calculator, keys);
         };

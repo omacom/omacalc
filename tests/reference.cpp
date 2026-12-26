@@ -530,7 +530,7 @@ void Calculator::paste(const QString &clipboardText) {
     text.replace(minusSign, QStringLiteral("-"));
     text.remove(QLatin1Char(' '));
     static const QRegularExpression grouped(
-        QStringLiteral("^-?[0-9]{1,3}(,[0-9]{3})+(\\.[0-9]*)?$"));
+        QStringLiteral("^[+-]?[0-9]{1,3}(,[0-9]{3})+(\\.[0-9]*)?([eE][+-]?[0-9]+)?$"));
     if (grouped.match(text).hasMatch())
         text.remove(QLatin1Char(','));
 

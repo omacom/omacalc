@@ -63,9 +63,54 @@ QString sealNumber(const QString &entry) {
 bool inExponentForm(const QString &entry) {
     return entry.contains(QLatin1Char('e'));
 }
+
+// The exact value of text written with a locale's digits and separators.
+// QLocale only reads into a double, which would drop digits and stop at
+// 1e308, so it judges just the punctuation, on a copy with every digit zeroed,
+// and Number reads the digits themselves.
+std::optional<Number> parseLocalized(QString text, const QLocale &locale) {
+    static const QRegularExpression directionMarks(QStringLiteral("[\\x{200E}\\x{200F}\\x{061C}]"));
+    static const QRegularExpression digit(QStringLiteral("[0-9]"));
+    static const QRegularExpression grouping(QStringLiteral("[^-0-9]"));
+    const QString point = locale.decimalPoint();
+    const QString separator = locale.groupSeparator();
+
+    // The display writes the exponent as e in every locale.
+    text.replace(locale.exponential(), QStringLiteral("e"), Qt::CaseInsensitive);
+    text.remove(directionMarks);
+    const char32_t zero = locale.zeroDigit().toUcs4().first();
+    for (int i = 0; i < 10; ++i) {
+        const char32_t localDigit = zero + i;
+        text.replace(QString::fromUcs4(&localDigit, 1), QString::number(i));
+    }
+    const qsizetype exponentStart = text.indexOf(QLatin1Char('e'), 0, Qt::CaseInsensitive);
+    const QString exponent = exponentStart < 0 ? QString() : text.mid(exponentStart);
+    QString mantissa = text.left(exponentStart);
+
+    // Groups of three are how this calculator shows numbers, but QLocale
+    // refuses a lone one, like 1.234, in some locales.
+    const QRegularExpression grouped(QStringLiteral("^[+-]?[0-9]{1,3}(?:%1[0-9]{3})+(?:%2[0-9]*)?$")
+                                         .arg(QRegularExpression::escape(separator),
+                                              QRegularExpression::escape(point)));
+    if (!separator.isEmpty() && grouped.match(mantissa).hasMatch())
+        mantissa.remove(separator);
+
+    bool ok = false;
+    locale.toDouble(QString(mantissa).replace(digit, QStringLiteral("0")), &ok);
+    if (!ok)
+        return std::nullopt;
+
+    // Before the point, anything left besides a minus and digits is grouping.
+    const qsizetype pointAt = mantissa.indexOf(point);
+    QString plain = mantissa.left(pointAt).remove(grouping);
+    if (pointAt >= 0)
+        plain += QLatin1Char('.') + mantissa.mid(pointAt + point.size());
+    return Number::parse(plain + exponent);
+}
 }
 
-Backend::Backend(QObject *parent) : QObject(parent) {
+Backend::Backend(QObject *parent, QLocale numberLocale)
+    : QObject(parent), m_numberLocale(numberLocale) {
     // Older builds stored the compositor's size. On Hyprland 0.56 that size
     // was the tiled or maximized rectangle, and the maximized flag was set for
     // a normal window, so the next launch filled the screen. Drop both keys.
@@ -89,7 +134,7 @@ QString Backend::expression() const {
 }
 
 QString Backend::display() const {
-    return groupDigits(plainDisplay());
+    return displayNumber(plainDisplay());
 }
 
 // The display without thousands separators, which is what copy hands to other
@@ -114,11 +159,11 @@ std::optional<Number> Backend::value() const {
 
 // Operands are exact, so a chained 1 ÷ 3 is held as one third; present every
 // number at display precision instead.
-QString Backend::prettyExpression(const QList<Token> &tokens) {
+QString Backend::prettyExpression(const QList<Token> &tokens) const {
     QStringList pretty;
     pretty.reserve(tokens.size());
     for (const Token &token : tokens)
-        pretty << (token.isOperator() ? token.op : groupDigits(token.number.toString()));
+        pretty << (token.isOperator() ? token.op : displayNumber(token.number.toString()));
     return pretty.join(QLatin1Char(' '));
 }
 
@@ -441,23 +486,20 @@ std::optional<Number> Backend::evaluate(const QList<Token> &tokens) {
     return total;
 }
 
-// Separates the whole-number digits into groups of three with commas, so
-// 1234567.891 reads as 1,234,567.891. Only presentation goes through here:
-// tokens, entries, and results stay plain so parsing and chaining never see a
-// separator. The fraction and any exponent are left alone, and text that is
-// not a number, like "Error", passes through unchanged.
-QString Backend::groupDigits(const QString &number) {
+// Change only the separators so a trailing decimal point and typed fractional
+// zeros survive exactly as entered.
+QString Backend::displayNumber(const QString &number) const {
     const int start = number.startsWith(QLatin1Char('-')) ? 1 : 0;
     int end = start;
     while (end < number.size() && number.at(end).isDigit())
         ++end;
-    if (end - start <= 3)
-        return number;
-
-    QString grouped = number;
+    QString formatted = number;
+    if (end > start && end < number.size() && number.at(end) == QLatin1Char('.'))
+        formatted.replace(end, 1, decimalPoint());
+    const QString separator = m_numberLocale.groupSeparator();
     for (int i = end - 3; i > start; i -= 3)
-        grouped.insert(i, QLatin1Char(','));
-    return grouped;
+        formatted.insert(i, separator);
+    return formatted;
 }
 
 void Backend::copyResult() const {
@@ -476,17 +518,14 @@ void Backend::pasteNumber() {
 
     QString text = clipboard->text().trimmed();
     text.replace(minusSign, QStringLiteral("-"));
-    text.remove(QLatin1Char(' '));
-
-    // Commas in groups of exactly three digits are thousands separators, the
-    // way this calculator shows them. A short tail like "1,5" does not match
-    // and still reads as a decimal comma below.
-    static const QRegularExpression grouped(
-        QStringLiteral("^-?\\d{1,3}(,\\d{3})+(\\.\\d*)?$"));
-    if (grouped.match(text).hasMatch())
-        text.remove(QLatin1Char(','));
-
+    // Prefer the ungrouped format copyResult() puts on the clipboard.
     std::optional<Number> value = Number::parse(text);
+    if (!value)
+        value = parseLocalized(text, m_numberLocale);
+    if (!value) {
+        text.remove(QLatin1Char(' '));
+        value = parseLocalized(text, QLocale::c());
+    }
     if (!value) {
         text.replace(QLatin1Char(','), QLatin1Char('.'));
         value = Number::parse(text);

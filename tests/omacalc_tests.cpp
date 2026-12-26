@@ -24,6 +24,12 @@ void press(Backend &calculator, const QString &keys) {
 class OmacalcTest : public QObject {
     Q_OBJECT
 
+public:
+    static void initMain() {
+        // Tests that need a different numeric locale pass one to Backend.
+        qputenv("LC_ALL", "C");
+    }
+
 private slots:
     void initTestCase() {
         QVERIFY(m_settingsDirectory.isValid());
@@ -340,13 +346,71 @@ private slots:
     }
 
     void groupsDigits() {
-        QCOMPARE(Backend::groupDigits(QStringLiteral("0")), QStringLiteral("0"));
-        QCOMPARE(Backend::groupDigits(QStringLiteral("999")), QStringLiteral("999"));
-        QCOMPARE(Backend::groupDigits(QStringLiteral("1000")), QStringLiteral("1,000"));
-        QCOMPARE(Backend::groupDigits(QStringLiteral("-100000")), QStringLiteral("-100,000"));
-        QCOMPARE(Backend::groupDigits(QStringLiteral("0.123456")), QStringLiteral("0.123456"));
-        QCOMPARE(Backend::groupDigits(QStringLiteral("1.5e+20")), QStringLiteral("1.5e+20"));
-        QCOMPARE(Backend::groupDigits(QStringLiteral("Error")), QStringLiteral("Error"));
+        const Backend calculator(nullptr, QLocale(QStringLiteral("en_US")));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("0")), QStringLiteral("0"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("999")), QStringLiteral("999"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("1000")), QStringLiteral("1,000"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("-100000")), QStringLiteral("-100,000"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("0.123456")), QStringLiteral("0.123456"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("1.5e+20")), QStringLiteral("1.5e+20"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("Error")), QStringLiteral("Error"));
+    }
+
+    void usesNumericLocale() {
+        Backend calculator(nullptr, QLocale(QStringLiteral("it_IT")));
+        QCOMPARE(calculator.decimalPoint(), QStringLiteral(","));
+        press(calculator, "1 2 3 4 .");
+        QCOMPARE(calculator.display(), QStringLiteral("1.234,"));
+        press(calculator, "5 6 0");
+        QCOMPARE(calculator.display(), QStringLiteral("1.234,560"));
+        press(calculator, "+ 1 =");
+        QCOMPARE(calculator.expression(), QStringLiteral("1.234,56 + 1"));
+        QCOMPARE(calculator.display(), QStringLiteral("1.235,56"));
+
+        auto *clipboard = QGuiApplication::clipboard();
+        clipboard->setText(QStringLiteral("1.234,56"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("1.234,56"));
+        clipboard->setText(QStringLiteral("1.234"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("1,234"));
+        calculator.copyResult();
+        QCOMPARE(clipboard->text(), QStringLiteral("1.234"));
+    }
+
+    void pastesScientificNotationWithLocalizedDecimalPoint() {
+        Backend calculator(nullptr, QLocale(QStringLiteral("ar_EG")));
+        auto *clipboard = QGuiApplication::clipboard();
+        clipboard->setText(QStringLiteral("1٫5e+20"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("1٫5e+20"));
+        calculator.copyResult();
+        QCOMPARE(clipboard->text(), QStringLiteral("1.5e+20"));
+    }
+
+    // Reading a locale's separators must not go through a double: that would
+    // round the digits behind the display and refuse anything past 1e308.
+    void pastesLocalizedNumbersExactly() {
+        auto *clipboard = QGuiApplication::clipboard();
+        const auto pasted = [clipboard](const char *locale, const QString &text) {
+            Backend calculator(nullptr, QLocale(QString::fromLatin1(locale)));
+            clipboard->setText(text);
+            calculator.pasteNumber();
+            return calculator.value();
+        };
+        const auto exactly = [](const char *text) { return Number::parse(QString::fromLatin1(text)); };
+
+        QCOMPARE(pasted("it_IT", "0,1000000000000000001"), exactly("0.1000000000000000001"));
+        QCOMPARE(pasted("it_IT", "1.234.567,1000000000000000001"),
+                 exactly("1234567.1000000000000000001"));
+        QCOMPARE(pasted("it_IT", "-1,5e+5000"), exactly("-1.5e5000"));
+        QCOMPARE(pasted("en_IN", "12,34,567.1000000000000000001"),
+                 exactly("1234567.1000000000000000001"));
+        QCOMPARE(pasted("fr_FR", QStringLiteral("−1\u202f234,5")), exactly("-1234.5"));
+        QCOMPARE(pasted("ar_EG", QStringLiteral("\u061c-١٬٢٣٤٫٥أس-٢٠")), exactly("-1234.5e-20"));
+        QCOMPARE(pasted("sv_SE", QStringLiteral("1,5×10^-20")), exactly("1.5e-20"));
+        // Not the locale's grouping, so still a refusal.
+        QCOMPARE(pasted("it_IT", "1.23.4,5"), exactly("0"));
     }
 
     void evaluatesTokens() {
