@@ -64,10 +64,48 @@ QString sealNumber(const QString &entry) {
 bool inExponentForm(const QString &entry) {
     return entry.contains(QLatin1Char('e'));
 }
+
+struct DigitGrouping {
+    int primary = 0;
+    int secondary = 0;
+};
+
+// Probe Qt's locale formatting so locales with non-uniform grouping (such as
+// Indian 3,2 grouping) come directly from CLDR data instead of hardcoded lists.
+DigitGrouping digitGroupingFor(QLocale locale) {
+    const QString separator = locale.groupSeparator();
+    if (separator.isEmpty())
+        return {};
+
+    locale.setNumberOptions(locale.numberOptions() & ~QLocale::OmitGroupSeparator);
+    const QStringList groups = locale.toString(1234567890LL).split(separator);
+    if (groups.size() < 2)
+        return {3, 3};
+
+    const auto countDigits = [](const QString &group) {
+        int count = 0;
+        for (const auto codePoint : group.toUcs4()) {
+            if (QChar::isDigit(codePoint))
+                ++count;
+        }
+        return count;
+    };
+
+    const int primary = countDigits(groups.last());
+    const int secondary = groups.size() >= 3
+        ? countDigits(groups.at(groups.size() - 2))
+        : primary;
+    if (primary <= 0 || secondary <= 0)
+        return {3, 3};
+    return {primary, secondary};
+}
 }
 
 Backend::Backend(QObject *parent, QLocale numberLocale)
     : QObject(parent), m_numberLocale(numberLocale) {
+    const DigitGrouping grouping = digitGroupingFor(m_numberLocale);
+    m_primaryGroupSize = grouping.primary;
+    m_secondaryGroupSize = grouping.secondary;
     // Older builds stored the compositor's size. On Hyprland 0.56 that size
     // was the tiled or maximized rectangle, and the maximized flag was set for
     // a normal window, so the next launch filled the screen. Drop both keys.
@@ -464,8 +502,10 @@ QString Backend::displayNumber(const QString &number) const {
     if (end > start && end < number.size() && number.at(end) == QLatin1Char('.'))
         formatted.replace(end, 1, decimalPoint());
     const QString separator = m_numberLocale.groupSeparator();
-    for (int i = end - 3; i > start; i -= 3)
-        formatted.insert(i, separator);
+    if (!separator.isEmpty()) {
+        for (int i = end - m_primaryGroupSize; i > start; i -= m_secondaryGroupSize)
+            formatted.insert(i, separator);
+    }
     return formatted;
 }
 
@@ -488,15 +528,25 @@ void Backend::pasteNumber() {
     bool ok = false;
     double value = text.toDouble(&ok);
     if (!ok) {
-        const QString separator = m_numberLocale.groupSeparator();
-        const QRegularExpression grouped(QStringLiteral("^[+-]?[0-9]{1,3}(?:%1[0-9]{3})+(?:%2[0-9]*)?$")
-                                             .arg(QRegularExpression::escape(separator),
-                                                  QRegularExpression::escape(decimalPoint())));
         QString local = text;
-        if (!separator.isEmpty() && grouped.match(text).hasMatch())
-            local.remove(separator);
         local.replace(QLatin1Char('e'), m_numberLocale.exponential(), Qt::CaseInsensitive);
         value = m_numberLocale.toDouble(local, &ok);
+
+        // Qt validates the locale's own grouping. Also accept groups of three
+        // where the locale expects a different width or skips small numbers.
+        const QString separator = m_numberLocale.groupSeparator();
+        if (!ok && !separator.isEmpty() && local.contains(separator)) {
+            const QString sign = QStringLiteral("(?:[+-]|%1|%2)?")
+                .arg(QRegularExpression::escape(m_numberLocale.negativeSign().replace(minusSign, QStringLiteral("-"))),
+                     QRegularExpression::escape(m_numberLocale.positiveSign()));
+            const QRegularExpression grouped(
+                QStringLiteral("^%1\\p{Nd}{1,3}(?:%2\\p{Nd}{3})+(?:%3\\p{Nd}*)?(?:%4%1\\p{Nd}+)?$")
+                    .arg(sign, QRegularExpression::escape(separator),
+                         QRegularExpression::escape(decimalPoint()),
+                         QRegularExpression::escape(m_numberLocale.exponential())));
+            if (grouped.match(local).hasMatch())
+                value = m_numberLocale.toDouble(local.remove(separator), &ok);
+        }
     }
     if (!ok) {
         text.remove(QLatin1Char(' '));

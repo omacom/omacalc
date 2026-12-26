@@ -18,7 +18,7 @@ with the result after `=`, so `42 × 3 + 7` reads back exactly as it was entered
 From the keyboard, `^` raises to a power ahead of everything else, so
 `2 × 3 ^ 2` gives `18`.
 
-The number display and expression line group whole digits in threes using the system's numeric separators. For example, `1234567.89` reads as `1,234,567.89` in a US locale and `1.234.567,89` in an Italian locale. The decimal key uses the system's decimal separator too.
+The number display and expression line use the system's numeric separators and digit grouping. For example, `1234567.89` reads as `1,234,567.89` in a US locale, `1.234.567,89` in an Italian locale and `12,34,567.89` in an Indian locale. The decimal key uses the system's decimal separator too.
 
 Percent follows the familiar calculator convention: with a pending `+` or `−`
 it takes that percentage of the running total (`200 + 10 % =` gives `220`),
