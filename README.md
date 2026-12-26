@@ -16,7 +16,8 @@ precedence (`×` and `÷` before `+` and `−`), decimals, percent, sign toggle,
 and backspace. The expression builds up above the display and stays visible
 with the result after `=`, so `42 × 3 + 7` reads back exactly as it was entered.
 From the keyboard, `^` raises to a power ahead of everything else, so
-`2 × 3 ^ 2` gives `18`.
+`2 × 3 ^ 2` gives `18`. `(` and `)` group a part of the expression, so
+`(2 + 3) × 4` gives `20`.
 
 The number display and expression line group whole digits in threes using the system's numeric separators. For example, `1234567.89` reads as `1,234,567.89` in a US locale and `1.234.567,89` in an Italian locale. The decimal key uses the system's decimal separator too.
 
