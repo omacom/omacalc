@@ -19,9 +19,15 @@ int main(int argc, char *argv[]) {
     // (qtengine on Omarchy) would only add QtWidgets, KF6 and a portal read.
     qputenv("QT_QPA_PLATFORMTHEME", "generic");
 
+    // Register the desktop file name before Qt creates the platform and D-Bus
+    // connection, so the portal accepts `omacalc` as the app ID on the first
+    // launch and the desktop entry / floating rule match. Removing the call
+    // lets Qt Wayland combine the organization domain with the executable name
+    // (io.omacom.omacalc), which misses the `omacalc` ID.
+    QGuiApplication::setDesktopFileName(QStringLiteral("omacalc"));
+
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("omacalc"));
-    app.setDesktopFileName(QStringLiteral("omacalc"));
     app.setWindowIcon(QIcon::fromTheme(QStringLiteral("omacalc")));
 
     QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/iAWriterMonoS-Regular.ttf"));
