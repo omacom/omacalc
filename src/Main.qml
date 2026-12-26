@@ -116,6 +116,9 @@ ApplicationWindow {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 text: backend.expression
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+                Accessible.ignored: text === ""
                 color: win.mutedColor
                 elide: Text.ElideLeft
                 font.family: "iA Writer Mono S"
@@ -129,6 +132,8 @@ ApplicationWindow {
                 horizontalAlignment: Text.AlignRight
                 verticalAlignment: Text.AlignBottom
                 text: backend.display
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
                 color: win.inkColor
                 fontSizeMode: Text.HorizontalFit
                 minimumPixelSize: win.scaledSize(22)
