@@ -457,6 +457,14 @@ private slots:
         known = false;
         QCOMPARE(SystemTheme::normalizedTextScale(QVariant(QStringLiteral("nope")), &known), 1.0);
         QVERIFY(!known);
+
+        known = false;
+        QCOMPARE(SystemTheme::normalizedTextScale(QVariant(qQNaN()), &known), 1.0);
+        QVERIFY(!known);
+
+        known = false;
+        QCOMPARE(SystemTheme::normalizedTextScale(QVariant(qInf()), &known), 1.0);
+        QVERIFY(!known);
     }
 
     void readsThePortalTextScaleWithoutStalling() {

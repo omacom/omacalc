@@ -9,6 +9,7 @@
 #include <QGuiApplication>
 #include <QStyleHints>
 #include <QVariant>
+#include <cmath>
 
 namespace {
 QVariant unwrapVariant(QVariant value) {
@@ -56,7 +57,7 @@ qreal SystemTheme::normalizedTextScale(const QVariant &value, bool *known) {
     // 12px maps to 1.0. Ignore nonsense values and cap the range GNOME allows.
     bool ok = false;
     const qreal scale = unwrapVariant(value).toDouble(&ok);
-    if (!ok || scale <= 0)
+    if (!ok || !std::isfinite(scale) || scale <= 0)
         return 1.0;
 
     *known = true;
