@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QFileSystemWatcher>
+#include <QLocale>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -10,6 +11,7 @@ class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString expression READ expression NOTIFY calculationChanged)
     Q_PROPERTY(QString display READ display NOTIFY calculationChanged)
+    Q_PROPERTY(QString decimalPoint READ decimalPoint CONSTANT)
     Q_PROPERTY(bool darkMode READ darkMode WRITE setDarkMode NOTIFY darkModeChanged)
     Q_PROPERTY(qreal textScale READ textScale WRITE setTextScale NOTIFY textScaleChanged)
     Q_PROPERTY(QString themeBackground READ themeBackground NOTIFY themeColorsChanged)
@@ -18,10 +20,11 @@ class Backend : public QObject {
     Q_PROPERTY(QString themeSelection READ themeSelection NOTIFY themeColorsChanged)
 
 public:
-    explicit Backend(QObject *parent = nullptr);
+    explicit Backend(QObject *parent = nullptr, QLocale numberLocale = QLocale::system());
 
     QString expression() const;
     QString display() const;
+    QString decimalPoint() const { return m_numberLocale.decimalPoint(); }
 
     bool darkMode() const { return m_darkMode; }
     void setDarkMode(bool darkMode);
@@ -34,7 +37,7 @@ public:
 
     static double evaluateTokens(const QStringList &tokens, bool *ok);
     static QString formatNumber(double value);
-    static QString groupDigits(const QString &number);
+    QString displayNumber(const QString &number) const;
 
     Q_INVOKABLE void pressKey(const QString &key);
     Q_INVOKABLE void copyResult() const;
@@ -65,11 +68,12 @@ private:
     QString currentValue() const;
     void beginEditingAfterResult();
     void clearEvaluation();
-    static QString prettyExpression(const QStringList &tokens);
+    QString prettyExpression(const QStringList &tokens) const;
     void loadOmarchyTheme();
     void watchOmarchyTheme();
     void discardSavedWindowGeometry();
 
+    QLocale m_numberLocale;
     QStringList m_tokens;
     QList<QStringList> m_history;
     int m_recallIndex = -1;
