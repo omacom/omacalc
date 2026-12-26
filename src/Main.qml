@@ -84,7 +84,7 @@ ApplicationWindow {
                 backend.pressKey("backspace");
             } else if (event.key === Qt.Key_Escape || event.key === Qt.Key_Delete) {
                 backend.pressKey("clear");
-            } else if (event.text === "," || event.text === ".") {
+            } else if (event.text === "," || event.text === "." || event.text === backend.decimalPoint) {
                 backend.pressKey(".");
             } else if (event.text === "s" || event.text === "S") {
                 backend.pressKey("sign");
@@ -118,6 +118,9 @@ ApplicationWindow {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 text: backend.expression
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+                Accessible.ignored: text === ""
                 color: win.mutedColor
                 elide: Text.ElideLeft
                 font.family: "iA Writer Mono S"
@@ -131,6 +134,8 @@ ApplicationWindow {
                 horizontalAlignment: Text.AlignRight
                 verticalAlignment: Text.AlignBottom
                 text: backend.display
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
                 color: win.inkColor
                 fontSizeMode: Text.HorizontalFit
                 minimumPixelSize: win.scaledSize(22)
@@ -178,7 +183,7 @@ ApplicationWindow {
                     { label: "3", key: "3", kind: "number" },
                     { label: "+", key: "+", kind: "operator" },
                     { label: "0", key: "0", kind: "number" },
-                    { label: ".", key: ".", kind: "number" },
+                    { label: backend.decimalPoint, key: ".", kind: "number" },
                     { label: "", key: "backspace", kind: "number", icon: "backspace" },
                     { label: "=", key: "=", kind: "equals" }
                 ]
