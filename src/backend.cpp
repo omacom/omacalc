@@ -474,44 +474,174 @@ void Backend::copyResult() const {
         clipboard->setText(plainDisplay());
 }
 
+QString operatorFromChar(const QChar character) {
+    if (character == QLatin1Char('+'))
+        return plusSign;
+    if (character == QLatin1Char('-') || character == minusSign.at(0)
+            || character == QChar(0x2212))
+        return minusSign;
+    if (character == QLatin1Char('*') || character == QLatin1Char('x')
+            || character == QLatin1Char('X') || character == multiplySign.at(0))
+        return multiplySign;
+    if (character == QLatin1Char('/') || character == divideSign.at(0))
+        return divideSign;
+    if (character == QLatin1Char('^'))
+        return powerSign;
+    return QString();
+}
+
+bool localeCharEquals(const QString &text, const QChar character) {
+    return !text.isEmpty() && character == text.at(0);
+}
+
+// Same number forms paste accepted on master: ungrouped copy text, the
+// system locale, C locale, comma thousands, then a decimal comma.
+bool parsePastedNumber(QString text, const QLocale &locale, double *value) {
+    text.replace(minusSign, QStringLiteral("-"));
+    bool ok = false;
+    *value = text.toDouble(&ok);
+    if (!ok) {
+        const QString separator = locale.groupSeparator();
+        const QRegularExpression grouped(QStringLiteral("^[+-]?[0-9]{1,3}(?:%1[0-9]{3})+(?:%2[0-9]*)?$")
+                                             .arg(QRegularExpression::escape(separator),
+                                                  QRegularExpression::escape(locale.decimalPoint())));
+        QString local = text;
+        if (!separator.isEmpty() && grouped.match(text).hasMatch())
+            local.remove(separator);
+        local.replace(QLatin1Char('e'), locale.exponential(), Qt::CaseInsensitive);
+        *value = locale.toDouble(local, &ok);
+    }
+    if (!ok) {
+        QString plain = text;
+        plain.remove(QLatin1Char(' '));
+        *value = QLocale::c().toDouble(plain, &ok);
+    }
+    if (!ok) {
+        // Commas in groups of exactly three digits are thousands separators.
+        static const QRegularExpression commaGrouped(
+            QStringLiteral("^[+-]?\\d{1,3}(,\\d{3})+(\\.\\d*)?$"));
+        QString plain = text;
+        if (commaGrouped.match(plain).hasMatch()) {
+            plain.remove(QLatin1Char(','));
+            *value = QLocale::c().toDouble(plain, &ok);
+        }
+    }
+    if (!ok) {
+        QString dotted = text;
+        *value = QLocale::c().toDouble(dotted.replace(QLatin1Char(','), QLatin1Char('.')), &ok);
+    }
+    return ok && std::isfinite(*value);
+}
+
+// A pasted expression is the same token stream the keypad builds: numbers
+// alternating with operators, optionally ending on an operator. The last
+// number stays in the entry so typing can continue.
+bool parsePastedExpression(const QString &text, const QLocale &locale,
+                           QStringList *tokens, QString *entry) {
+    tokens->clear();
+    entry->clear();
+    QString number;
+    auto seal = [&]() {
+        if (number.isEmpty())
+            return false;
+        double value = 0;
+        if (!parsePastedNumber(number, locale, &value))
+            return false;
+        if (!tokens->isEmpty() && !isOperator(tokens->last()))
+            return false;
+        tokens->append(Backend::formatNumber(value));
+        number.clear();
+        return true;
+    };
+
+    const QString localeDecimal = locale.decimalPoint();
+    const QString localeGroup = locale.groupSeparator();
+    const QString localeExponent = locale.exponential();
+
+    for (int i = 0; i < text.size(); ++i) {
+        const QChar character = text.at(i);
+        if (character.isSpace())
+            continue;
+        // 1e-05 is one number, as Copy writes it: the sign after the e
+        // belongs to the exponent. Match the locale mark in full so sv_SE's
+        // ×10^ does not treat × as an exponent, and ar_EG's أس is consumed
+        // as one prefix rather than only its first character.
+        int exponentLength = 0;
+        if (character == QLatin1Char('e') || character == QLatin1Char('E')) {
+            exponentLength = 1;
+        } else if (!localeExponent.isEmpty()
+                   && i + localeExponent.size() <= text.size()
+                   && text.mid(i, localeExponent.size())
+                          .compare(localeExponent, Qt::CaseInsensitive) == 0
+                   && (localeExponent.size() > 1
+                       || operatorFromChar(localeExponent.at(0)).isEmpty())) {
+            exponentLength = localeExponent.size();
+        }
+        if (exponentLength > 0 && !number.isEmpty() && !number.contains(QLatin1Char('e'))
+                && (localeExponent.isEmpty() || !number.contains(localeExponent, Qt::CaseInsensitive))) {
+            number += QLatin1Char('e');
+            i += exponentLength - 1;
+            const QString sign = i + 1 < text.size() ? operatorFromChar(text.at(i + 1)) : QString();
+            if (sign == plusSign || sign == minusSign) {
+                number += (sign == plusSign) ? QLatin1Char('+') : QLatin1Char('-');
+                ++i;
+            }
+            continue;
+        }
+        const QString op = operatorFromChar(character);
+        const bool isSign = number.isEmpty() && (op == minusSign || op == plusSign);
+        if (!op.isEmpty() && !isSign) {
+            if (!number.isEmpty() && !seal())
+                return false;
+            if (tokens->isEmpty() || isOperator(tokens->last()))
+                return false;
+            tokens->append(op);
+            continue;
+        }
+        if (character.isDigit() || character == QLatin1Char('.')
+                || character == QLatin1Char(',')
+                || localeCharEquals(localeDecimal, character)
+                || localeCharEquals(localeGroup, character)) {
+            number += character;
+            continue;
+        }
+        if (isSign) {
+            number = (op == minusSign) ? QStringLiteral("-") : QStringLiteral("+");
+            continue;
+        }
+        return false;
+    }
+    if (!number.isEmpty() && !seal())
+        return false;
+    if (tokens->isEmpty())
+        return false;
+    if (!isOperator(tokens->last())) {
+        *entry = tokens->takeLast();
+    }
+    return true;
+}
+
 // Paste replaces the current entry when the clipboard holds a number,
 // tolerating surrounding whitespace, thousands separators, a decimal comma,
-// and the typographic minus this calculator itself puts in expressions.
+// and the typographic minus this calculator itself puts in expressions. A full
+// expression (42 × 3 + 7, or the ascii form) loads as tokens instead.
 void Backend::pasteNumber() {
     const QClipboard *clipboard = QGuiApplication::clipboard();
     if (!clipboard)
         return;
 
-    QString text = clipboard->text().trimmed();
-    text.replace(minusSign, QStringLiteral("-"));
-    // Prefer the ungrouped format copyResult() puts on the clipboard.
-    bool ok = false;
-    double value = text.toDouble(&ok);
-    if (!ok) {
-        const QString separator = m_numberLocale.groupSeparator();
-        const QRegularExpression grouped(QStringLiteral("^[+-]?[0-9]{1,3}(?:%1[0-9]{3})+(?:%2[0-9]*)?$")
-                                             .arg(QRegularExpression::escape(separator),
-                                                  QRegularExpression::escape(decimalPoint())));
-        QString local = text;
-        if (!separator.isEmpty() && grouped.match(text).hasMatch())
-            local.remove(separator);
-        local.replace(QLatin1Char('e'), m_numberLocale.exponential(), Qt::CaseInsensitive);
-        value = m_numberLocale.toDouble(local, &ok);
-    }
-    if (!ok) {
-        text.remove(QLatin1Char(' '));
-        value = QLocale::c().toDouble(text, &ok);
-    }
-    if (!ok) {
-        text.replace(QLatin1Char(','), QLatin1Char('.'));
-        value = QLocale::c().toDouble(text, &ok);
-    }
-    if (!ok || !std::isfinite(value))
+    const QString text = clipboard->text().trimmed();
+    QStringList tokens;
+    QString entry;
+    if (!parsePastedExpression(text, m_numberLocale, &tokens, &entry))
         return;
 
     if (m_errored || m_justEvaluated)
         pressClear();
-    m_entry = formatNumber(value);
+    // A lone number only replaces the entry, so it can finish 5 + as before.
+    if (!tokens.isEmpty())
+        m_tokens = tokens;
+    m_entry = entry;
     emit calculationChanged();
 }
 
