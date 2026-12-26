@@ -563,12 +563,24 @@ bool parsePastedExpression(const QString &text, const QLocale &locale,
         if (character.isSpace())
             continue;
         // 1e-05 is one number, as Copy writes it: the sign after the e
-        // belongs to the exponent.
-        const bool exponentMark = character == QLatin1Char('e') || character == QLatin1Char('E')
-            || localeCharEquals(localeExponent, character);
-        if (exponentMark && !number.isEmpty() && !number.contains(QLatin1Char('e'))
+        // belongs to the exponent. Match the locale mark in full so sv_SE's
+        // ×10^ does not treat × as an exponent, and ar_EG's أس is consumed
+        // as one prefix rather than only its first character.
+        int exponentLength = 0;
+        if (character == QLatin1Char('e') || character == QLatin1Char('E')) {
+            exponentLength = 1;
+        } else if (!localeExponent.isEmpty()
+                   && i + localeExponent.size() <= text.size()
+                   && text.mid(i, localeExponent.size())
+                          .compare(localeExponent, Qt::CaseInsensitive) == 0
+                   && (localeExponent.size() > 1
+                       || operatorFromChar(localeExponent.at(0)).isEmpty())) {
+            exponentLength = localeExponent.size();
+        }
+        if (exponentLength > 0 && !number.isEmpty() && !number.contains(QLatin1Char('e'))
                 && (localeExponent.isEmpty() || !number.contains(localeExponent, Qt::CaseInsensitive))) {
             number += QLatin1Char('e');
+            i += exponentLength - 1;
             const QString sign = i + 1 < text.size() ? operatorFromChar(text.at(i + 1)) : QString();
             if (sign == plusSign || sign == minusSign) {
                 number += (sign == plusSign) ? QLatin1Char('+') : QLatin1Char('-');

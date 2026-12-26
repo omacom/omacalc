@@ -412,6 +412,28 @@ private slots:
         QCOMPARE(clipboard->text(), QStringLiteral("1.5e+20"));
     }
 
+    void pastesLocaleMultiplyAndExponentMarks() {
+        auto *clipboard = QGuiApplication::clipboard();
+
+        // sv_SE writes exponents as ×10^, so × in an expression is multiply.
+        Backend swedish(nullptr, QLocale(QStringLiteral("sv_SE")));
+        clipboard->setText(QStringLiteral("42 × 3 + 7"));
+        swedish.pasteNumber();
+        QCOMPARE(swedish.expression(), QStringLiteral("42 × 3 +"));
+        press(swedish, "=");
+        QCOMPARE(swedish.display(), QStringLiteral("133"));
+
+        clipboard->setText(QStringLiteral("1,5×10^2"));
+        swedish.pasteNumber();
+        QCOMPARE(swedish.display(), QStringLiteral("150"));
+
+        // ar_EG writes exponents as أس; both characters belong to the mark.
+        Backend arabic(nullptr, QLocale(QStringLiteral("ar_EG")));
+        clipboard->setText(QStringLiteral("1٫5أس+2"));
+        arabic.pasteNumber();
+        QCOMPARE(arabic.display(), QStringLiteral("150"));
+    }
+
     void evaluatesTokens() {
         bool ok = false;
         QCOMPARE(Backend::evaluateTokens({"2", "+", "3", "×", "4"}, &ok), 14.0);
