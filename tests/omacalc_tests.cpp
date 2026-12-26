@@ -459,6 +459,35 @@ private slots:
         QCOMPARE(clipboard->text(), QStringLiteral("1.5e+20"));
     }
 
+    void pastesGroupedNativeDigits() {
+        Backend calculator(nullptr, QLocale(QStringLiteral("ar_EG")));
+        auto *clipboard = QGuiApplication::clipboard();
+
+        clipboard->setText(QStringLiteral("١٬٢٣٤٫٥"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("1٬234٫5"));
+        calculator.copyResult();
+        QCOMPARE(clipboard->text(), QStringLiteral("1234.5"));
+    }
+
+    void pastesGroupedScientificNotation() {
+        auto *clipboard = QGuiApplication::clipboard();
+
+        Backend us(nullptr, QLocale(QStringLiteral("en_US")));
+        clipboard->setText(QStringLiteral("1,234e2"));
+        us.pasteNumber();
+        QCOMPARE(us.display(), QStringLiteral("123,400"));
+
+        clipboard->setText(QStringLiteral("1,2,345e2"));
+        us.pasteNumber();
+        QCOMPARE(us.display(), QStringLiteral("123,400"));
+
+        Backend indian(nullptr, QLocale(QStringLiteral("en_IN")));
+        clipboard->setText(QStringLiteral("1,23,456e2"));
+        indian.pasteNumber();
+        QCOMPARE(indian.display(), QStringLiteral("1,23,45,600"));
+    }
+
     void evaluatesTokens() {
         bool ok = false;
         QCOMPARE(Backend::evaluateTokens({"2", "+", "3", "×", "4"}, &ok), 14.0);

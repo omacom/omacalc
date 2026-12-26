@@ -536,18 +536,45 @@ void Backend::pasteNumber() {
         QString local = text;
         if (!separator.isEmpty() && m_primaryGroupSize > 0 && m_secondaryGroupSize > 0) {
             const QString escapedSep = QRegularExpression::escape(separator);
-            const QString escapedDec = QRegularExpression::escape(decimalPoint());
+            const QString dec = decimalPoint();
+            const QString fractionPattern = dec.isEmpty()
+                ? QString()
+                : QStringLiteral("(?:%1\\p{Nd}*)?").arg(QRegularExpression::escape(dec));
+
+            QStringList signAlternatives{QStringLiteral("\\+"), QStringLiteral("-")};
+            QString negSign = m_numberLocale.negativeSign();
+            negSign.replace(minusSign, QStringLiteral("-"));
+            if (!negSign.isEmpty() && negSign != QStringLiteral("-"))
+                signAlternatives << QRegularExpression::escape(negSign);
+            const QString posSign = m_numberLocale.positiveSign();
+            if (!posSign.isEmpty() && posSign != QStringLiteral("+"))
+                signAlternatives << QRegularExpression::escape(posSign);
+            const QString signPattern = QStringLiteral("(?:%1)?")
+                .arg(signAlternatives.join(QLatin1Char('|')));
+
+            QStringList expAlternatives{QStringLiteral("[eE]")};
+            const QString expSymbol = m_numberLocale.exponential();
+            if (!expSymbol.isEmpty()
+                    && expSymbol.compare(QStringLiteral("e"), Qt::CaseInsensitive) != 0)
+                expAlternatives << QRegularExpression::escape(expSymbol);
+            const QString exponentPattern = QStringLiteral("(?:(?:%1)%2\\p{Nd}+)?")
+                .arg(expAlternatives.join(QLatin1Char('|')), signPattern);
+
             const QRegularExpression localeGrouped(
-                QStringLiteral("^[+-]?[0-9]{1,%1}(?:%2[0-9]{%1})*%2[0-9]{%3}(?:%4[0-9]*)?$")
-                    .arg(QString::number(m_secondaryGroupSize),
+                QStringLiteral("^%1\\p{Nd}{1,%2}(?:%3\\p{Nd}{%2})*%3\\p{Nd}{%4}%5%6$")
+                    .arg(signPattern,
+                         QString::number(m_secondaryGroupSize),
                          escapedSep,
                          QString::number(m_primaryGroupSize),
-                         escapedDec));
+                         fractionPattern,
+                         exponentPattern),
+                QRegularExpression::UseUnicodePropertiesOption);
             bool matched = localeGrouped.match(text).hasMatch();
             if (!matched && (m_primaryGroupSize != 3 || m_secondaryGroupSize != 3)) {
                 const QRegularExpression standardGrouped(
-                    QStringLiteral("^[+-]?[0-9]{1,3}(?:%1[0-9]{3})+(?:%2[0-9]*)?$")
-                        .arg(escapedSep, escapedDec));
+                    QStringLiteral("^%1\\p{Nd}{1,3}(?:%2\\p{Nd}{3})+%3%4$")
+                        .arg(signPattern, escapedSep, fractionPattern, exponentPattern),
+                    QRegularExpression::UseUnicodePropertiesOption);
                 matched = standardGrouped.match(text).hasMatch();
             }
             if (matched)
