@@ -72,6 +72,8 @@ private:
     void discardSavedWindowGeometry();
 
     QLocale m_numberLocale;
+    int m_primaryGroupSize = 3;
+    int m_secondaryGroupSize = 3;
     QStringList m_tokens;
     QString m_entry;
     QString m_result;

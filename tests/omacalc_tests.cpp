@@ -369,6 +369,86 @@ private slots:
         QCOMPARE(clipboard->text(), QStringLiteral("1.234"));
     }
 
+    void usesIndianDigitGrouping() {
+        Backend calculator(nullptr, QLocale(QStringLiteral("en_IN")));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("0")), QStringLiteral("0"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("999")), QStringLiteral("999"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("1000")), QStringLiteral("1,000"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("12345")), QStringLiteral("12,345"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("123456")), QStringLiteral("1,23,456"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("1234567890")),
+                 QStringLiteral("1,23,45,67,890"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("-1000")), QStringLiteral("-1,000"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("-123456")), QStringLiteral("-1,23,456"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("-1234567890")),
+                 QStringLiteral("-1,23,45,67,890"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("0.123456")), QStringLiteral("0.123456"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("1.5e+20")), QStringLiteral("1.5e+20"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("Error")), QStringLiteral("Error"));
+
+        auto *clipboard = QGuiApplication::clipboard();
+        press(calculator, "1 2 3 4 5 6 7 .");
+        QCOMPARE(calculator.display(), QStringLiteral("12,34,567."));
+        press(calculator, "5 0");
+        QCOMPARE(calculator.display(), QStringLiteral("12,34,567.50"));
+        calculator.copyResult();
+        QCOMPARE(clipboard->text(), QStringLiteral("1234567.50"));
+
+        press(calculator, "+ 1 0 0 0 0 0 =");
+        QCOMPARE(calculator.expression(), QStringLiteral("12,34,567.5 + 1,00,000"));
+        QCOMPARE(calculator.display(), QStringLiteral("13,34,567.5"));
+        calculator.copyResult();
+        QCOMPARE(clipboard->text(), QStringLiteral("1334567.5"));
+
+        // Non-ASCII digit locales still measure Indian 3,2 grouping accurately.
+        const Backend bengali(nullptr, QLocale(QStringLiteral("bn_IN")));
+        QCOMPARE(bengali.displayNumber(QStringLiteral("1234567890")),
+                 QStringLiteral("1,23,45,67,890"));
+    }
+
+    void pastesIndianGroupedNumbers() {
+        Backend calculator(nullptr, QLocale(QStringLiteral("en_IN")));
+        auto *clipboard = QGuiApplication::clipboard();
+
+        clipboard->setText(QStringLiteral("12,34,567.89"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("12,34,567.89"));
+
+        clipboard->setText(QStringLiteral("1,23,45,67,890"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("1,23,45,67,890"));
+
+        clipboard->setText(QStringLiteral("−12,34,567"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("-12,34,567"));
+
+        // International 3-digit grouped values paste cleanly in Indian locales.
+        clipboard->setText(QStringLiteral("1,234,567.89"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("12,34,567.89"));
+
+        clipboard->setText(QStringLiteral("123,456"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("1,23,456"));
+
+        // Decimal comma fallback still parses, while malformed groupings are rejected.
+        clipboard->setText(QStringLiteral("1,5"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("1.5"));
+
+        clipboard->setText(QStringLiteral("1,2,345"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("1.5"));
+
+        clipboard->setText(QStringLiteral("1,23,45"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("1.5"));
+
+        clipboard->setText(QStringLiteral("123,45,678"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("1.5"));
+    }
+
     void pastesScientificNotationWithLocalizedDecimalPoint() {
         Backend calculator(nullptr, QLocale(QStringLiteral("ar_EG")));
         auto *clipboard = QGuiApplication::clipboard();
