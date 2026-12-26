@@ -66,7 +66,8 @@ bool inExponentForm(const QString &entry) {
 }
 }
 
-Backend::Backend(QObject *parent) : QObject(parent) {
+Backend::Backend(QObject *parent, QLocale numberLocale)
+    : QObject(parent), m_numberLocale(numberLocale) {
     // Older builds stored the compositor's size. On Hyprland 0.56 that size
     // was the tiled or maximized rectangle, and the maximized flag was set for
     // a normal window, so the next launch filled the screen. Drop both keys.
@@ -90,7 +91,7 @@ QString Backend::expression() const {
 }
 
 QString Backend::display() const {
-    return groupDigits(plainDisplay());
+    return displayNumber(plainDisplay());
 }
 
 // The display without thousands separators, which is what copy hands to other
@@ -107,13 +108,13 @@ QString Backend::plainDisplay() const {
 
 // Operand tokens carry full round-trip precision when they come from a chained
 // result; present every number at display precision instead.
-QString Backend::prettyExpression(const QStringList &tokens) {
+QString Backend::prettyExpression(const QStringList &tokens) const {
     QStringList pretty;
     pretty.reserve(tokens.size());
     for (const QString &token : tokens)
         pretty << (isOperator(token)
                        ? token
-                       : groupDigits(formatNumber(QLocale::c().toDouble(token))));
+                       : displayNumber(formatNumber(QLocale::c().toDouble(token))));
     return pretty.join(QLatin1Char(' '));
 }
 
@@ -452,23 +453,20 @@ QString Backend::formatNumber(double value) {
     return QString::number(value, 'g', 15);
 }
 
-// Separates the whole-number digits into groups of three with commas, so
-// 1234567.891 reads as 1,234,567.891. Only presentation goes through here:
-// tokens, entries, and results stay plain so parsing and chaining never see a
-// separator. The fraction and any exponent are left alone, and text that is
-// not a number, like "Error", passes through unchanged.
-QString Backend::groupDigits(const QString &number) {
+// Change only the separators so a trailing decimal point and typed fractional
+// zeros survive exactly as entered.
+QString Backend::displayNumber(const QString &number) const {
     const int start = number.startsWith(QLatin1Char('-')) ? 1 : 0;
     int end = start;
     while (end < number.size() && number.at(end).isDigit())
         ++end;
-    if (end - start <= 3)
-        return number;
-
-    QString grouped = number;
+    QString formatted = number;
+    if (end > start && end < number.size() && number.at(end) == QLatin1Char('.'))
+        formatted.replace(end, 1, decimalPoint());
+    const QString separator = m_numberLocale.groupSeparator();
     for (int i = end - 3; i > start; i -= 3)
-        grouped.insert(i, QLatin1Char(','));
-    return grouped;
+        formatted.insert(i, separator);
+    return formatted;
 }
 
 void Backend::copyResult() const {
@@ -492,30 +490,62 @@ QString operatorFromChar(const QChar character) {
     return QString();
 }
 
+bool localeCharEquals(const QString &text, const QChar character) {
+    return !text.isEmpty() && character == text.at(0);
+}
+
+// Same number forms paste accepted on master: ungrouped copy text, the
+// system locale, C locale, comma thousands, then a decimal comma.
+bool parsePastedNumber(QString text, const QLocale &locale, double *value) {
+    text.replace(minusSign, QStringLiteral("-"));
+    bool ok = false;
+    *value = text.toDouble(&ok);
+    if (!ok) {
+        const QString separator = locale.groupSeparator();
+        const QRegularExpression grouped(QStringLiteral("^[+-]?[0-9]{1,3}(?:%1[0-9]{3})+(?:%2[0-9]*)?$")
+                                             .arg(QRegularExpression::escape(separator),
+                                                  QRegularExpression::escape(locale.decimalPoint())));
+        QString local = text;
+        if (!separator.isEmpty() && grouped.match(text).hasMatch())
+            local.remove(separator);
+        local.replace(QLatin1Char('e'), locale.exponential(), Qt::CaseInsensitive);
+        *value = locale.toDouble(local, &ok);
+    }
+    if (!ok) {
+        QString plain = text;
+        plain.remove(QLatin1Char(' '));
+        *value = QLocale::c().toDouble(plain, &ok);
+    }
+    if (!ok) {
+        // Commas in groups of exactly three digits are thousands separators.
+        static const QRegularExpression commaGrouped(
+            QStringLiteral("^[+-]?\\d{1,3}(,\\d{3})+(\\.\\d*)?$"));
+        QString plain = text;
+        if (commaGrouped.match(plain).hasMatch()) {
+            plain.remove(QLatin1Char(','));
+            *value = QLocale::c().toDouble(plain, &ok);
+        }
+    }
+    if (!ok) {
+        QString dotted = text;
+        *value = QLocale::c().toDouble(dotted.replace(QLatin1Char(','), QLatin1Char('.')), &ok);
+    }
+    return ok && std::isfinite(*value);
+}
+
 // A pasted expression is the same token stream the keypad builds: numbers
 // alternating with operators, optionally ending on an operator. The last
 // number stays in the entry so typing can continue.
-bool parsePastedExpression(const QString &text, QStringList *tokens, QString *entry) {
+bool parsePastedExpression(const QString &text, const QLocale &locale,
+                           QStringList *tokens, QString *entry) {
     tokens->clear();
     entry->clear();
     QString number;
     auto seal = [&]() {
         if (number.isEmpty())
             return false;
-        bool ok = false;
-        QString plain = number;
-        // Commas in groups of exactly three digits are thousands separators.
-        static const QRegularExpression grouped(
-            QStringLiteral("^-?\\d{1,3}(,\\d{3})+(\\.\\d*)?$"));
-        if (grouped.match(plain).hasMatch())
-            plain.remove(QLatin1Char(','));
-        double value = QLocale::c().toDouble(plain, &ok);
-        if (!ok) {
-            // 1,5 is a decimal comma.
-            QString dotted = plain;
-            value = QLocale::c().toDouble(dotted.replace(QLatin1Char(','), QLatin1Char('.')), &ok);
-        }
-        if (!ok || !std::isfinite(value))
+        double value = 0;
+        if (!parsePastedNumber(number, locale, &value))
             return false;
         if (!tokens->isEmpty() && !isOperator(tokens->last()))
             return false;
@@ -524,14 +554,20 @@ bool parsePastedExpression(const QString &text, QStringList *tokens, QString *en
         return true;
     };
 
+    const QString localeDecimal = locale.decimalPoint();
+    const QString localeGroup = locale.groupSeparator();
+    const QString localeExponent = locale.exponential();
+
     for (int i = 0; i < text.size(); ++i) {
         const QChar character = text.at(i);
         if (character.isSpace())
             continue;
         // 1e-05 is one number, as Copy writes it: the sign after the e
         // belongs to the exponent.
-        if ((character == QLatin1Char('e') || character == QLatin1Char('E'))
-                && !number.isEmpty() && !number.contains(QLatin1Char('e'))) {
+        const bool exponentMark = character == QLatin1Char('e') || character == QLatin1Char('E')
+            || localeCharEquals(localeExponent, character);
+        if (exponentMark && !number.isEmpty() && !number.contains(QLatin1Char('e'))
+                && (localeExponent.isEmpty() || !number.contains(localeExponent, Qt::CaseInsensitive))) {
             number += QLatin1Char('e');
             const QString sign = i + 1 < text.size() ? operatorFromChar(text.at(i + 1)) : QString();
             if (sign == plusSign || sign == minusSign) {
@@ -551,7 +587,9 @@ bool parsePastedExpression(const QString &text, QStringList *tokens, QString *en
             continue;
         }
         if (character.isDigit() || character == QLatin1Char('.')
-                || character == QLatin1Char(',')) {
+                || character == QLatin1Char(',')
+                || localeCharEquals(localeDecimal, character)
+                || localeCharEquals(localeGroup, character)) {
             number += character;
             continue;
         }
@@ -583,7 +621,7 @@ void Backend::pasteNumber() {
     const QString text = clipboard->text().trimmed();
     QStringList tokens;
     QString entry;
-    if (!parsePastedExpression(text, &tokens, &entry))
+    if (!parsePastedExpression(text, m_numberLocale, &tokens, &entry))
         return;
 
     if (m_errored || m_justEvaluated)
