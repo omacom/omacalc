@@ -44,7 +44,7 @@ public:
     Q_INVOKABLE void pasteNumber();
     // Launch size for the current text scale. Not a live binding: the window
     // reads it once, and a later scale change waits until the next launch.
-    Q_INVOKABLE QVariantMap defaultWindowSize() const;
+    Q_INVOKABLE QVariantMap defaultWindowSize(qreal screenHeight = 0) const;
 
 signals:
     void calculationChanged();
