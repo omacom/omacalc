@@ -204,8 +204,10 @@ ApplicationWindow {
     Component.onCompleted: {
         // Chosen once. Hyprland reports a normal float as maximized, so a
         // saved rectangle was the tiled size and the next launch filled the
-        // screen. Position stays with the compositor.
-        var size = backend.defaultWindowSize();
+        // screen. Position stays with the compositor, which hasn't said which
+        // screen that is on, so the size fits the lowest.
+        var lowest = Math.min(...Qt.application.screens.map(screen => screen.height));
+        var size = backend.defaultWindowSize(lowest);
         width = size.width;
         height = size.height;
         visible = true;

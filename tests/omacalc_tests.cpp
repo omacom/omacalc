@@ -409,6 +409,13 @@ private slots:
         QCOMPARE(size.value(QStringLiteral("width")).toInt(), 600);
         QCOMPARE(size.value(QStringLiteral("height")).toInt(), 852);
 
+        // On a screen too low for that, it opens as large as fits.
+        size = calculator.defaultWindowSize(800);
+        QCOMPARE(size.value(QStringLiteral("width")).toInt(), 479);
+        QCOMPARE(size.value(QStringLiteral("height")).toInt(), 680);
+        size = calculator.defaultWindowSize(1440);
+        QCOMPARE(size.value(QStringLiteral("height")).toInt(), 852);
+
         // Below the design size the window stays at Main.qml's minimum.
         calculator.setTextScale(0.5);
         size = calculator.defaultWindowSize();

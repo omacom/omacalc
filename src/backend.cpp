@@ -515,10 +515,15 @@ void Backend::pasteNumber() {
     emit calculationChanged();
 }
 
-QVariantMap Backend::defaultWindowSize() const {
+QVariantMap Backend::defaultWindowSize(qreal screenHeight) const {
     qreal scale = m_textScale;
     if (!std::isfinite(scale) || scale <= 0)
         scale = 1.0;
+
+    // Large text on a small screen would open it past the screen's edges, with
+    // the title bar out of reach. The rest is for the bar and the title bar.
+    if (screenHeight > 0)
+        scale = qMin(scale, screenHeight * 0.85 / 568);
 
     // 400×568 is the v0.2.2 design size. The minimum matches Main.qml, so a
     // text scale below 1 still opens at a usable calculator.
