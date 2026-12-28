@@ -206,7 +206,10 @@ ApplicationWindow {
         // saved rectangle was the tiled size and the next launch filled the
         // screen. Position stays with the compositor, which hasn't said which
         // screen that is on, so the size fits the lowest.
-        var lowest = Math.min(...Qt.application.screens.map(screen => screen.height));
+        var screens = Qt.application.screens;
+        var lowest = screens[0].height;
+        for (var i = 1; i < screens.length; i++)
+            lowest = Math.min(lowest, screens[i].height);
         var size = backend.defaultWindowSize(lowest);
         width = size.width;
         height = size.height;
