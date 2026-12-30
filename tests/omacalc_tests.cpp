@@ -24,6 +24,12 @@ void press(Backend &calculator, const QString &keys) {
 class OmacalcTest : public QObject {
     Q_OBJECT
 
+public:
+    static void initMain() {
+        // Tests that need a different numeric locale pass one to Backend.
+        qputenv("LC_ALL", "C");
+    }
+
 private slots:
     void initTestCase() {
         QVERIFY(m_settingsDirectory.isValid());
@@ -180,13 +186,13 @@ private slots:
 
         // Integers within the 15-digit entry limit survive exactly.
         press(calculator, "clear 9 9 9 9 9 9 9 9 9 9 9 9 9 9 =");
-        QCOMPARE(calculator.display(), QStringLiteral("99999999999999"));
+        QCOMPARE(calculator.display(), QStringLiteral("99,999,999,999,999"));
     }
 
     void capsEntryAtFifteenDigits() {
         Backend calculator;
         press(calculator, "1 2 3 4 5 6 7 8 9 1 2 3 4 5 6 7 8");
-        QCOMPARE(calculator.display(), QStringLiteral("123456789123456"));
+        QCOMPARE(calculator.display(), QStringLiteral("123,456,789,123,456"));
 
         // The decimal point does not count against the digit cap.
         press(calculator, "clear . 1 2 3 4 5 6 7 8 9 1 2 3 4 5 6 7");
@@ -244,7 +250,7 @@ private slots:
         // A percentage beyond any double is an error, not an "inf" entry.
         press(calculator, "clear 1 0 ^ 3 0 8 = + 1 0 0 0 %");
         QCOMPARE(calculator.display(), QStringLiteral("Error"));
-        QCOMPARE(calculator.expression(), QStringLiteral("1e+308 + 1000 %"));
+        QCOMPARE(calculator.expression(), QStringLiteral("1e+308 + 1,000 %"));
     }
 
     void chainsFromResult() {
@@ -289,6 +295,88 @@ private slots:
         clipboard->setText(QStringLiteral("not a number"));
         calculator.pasteNumber();
         QCOMPARE(calculator.display(), QStringLiteral("1.5"));
+
+        // Thousands separators, as the display shows them, paste back in.
+        clipboard->setText(QStringLiteral("1,234,567.89"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("1,234,567.89"));
+
+        clipboard->setText(QStringLiteral("−12,000"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("-12,000"));
+    }
+
+    void groupsThousands() {
+        Backend calculator;
+        press(calculator, "1 2 3 4");
+        QCOMPARE(calculator.display(), QStringLiteral("1,234"));
+
+        // The fraction is not grouped, and a trailing point stays visible.
+        press(calculator, ". 5 6 7 8");
+        QCOMPARE(calculator.display(), QStringLiteral("1,234.5678"));
+
+        press(calculator, "× 1 0 0 0 =");
+        QCOMPARE(calculator.display(), QStringLiteral("1,234,567.8"));
+        QCOMPARE(calculator.expression(), QStringLiteral("1,234.5678 × 1,000"));
+
+        // Chaining and editing after a result work from the plain value.
+        press(calculator, "+ 1 =");
+        QCOMPARE(calculator.display(), QStringLiteral("1,234,568.8"));
+        press(calculator, "backspace backspace");
+        QCOMPARE(calculator.display(), QStringLiteral("1,234,568"));
+
+        press(calculator, "clear 1 0 0 0 0 0 0 sign");
+        QCOMPARE(calculator.display(), QStringLiteral("-1,000,000"));
+    }
+
+    void copiesWithoutSeparators() {
+        Backend calculator;
+        press(calculator, "1 2 3 4 5 6 7 . 5");
+        calculator.copyResult();
+        QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("1234567.5"));
+    }
+
+    void groupsDigits() {
+        const Backend calculator(nullptr, QLocale(QStringLiteral("en_US")));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("0")), QStringLiteral("0"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("999")), QStringLiteral("999"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("1000")), QStringLiteral("1,000"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("-100000")), QStringLiteral("-100,000"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("0.123456")), QStringLiteral("0.123456"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("1.5e+20")), QStringLiteral("1.5e+20"));
+        QCOMPARE(calculator.displayNumber(QStringLiteral("Error")), QStringLiteral("Error"));
+    }
+
+    void usesNumericLocale() {
+        Backend calculator(nullptr, QLocale(QStringLiteral("it_IT")));
+        QCOMPARE(calculator.decimalPoint(), QStringLiteral(","));
+        press(calculator, "1 2 3 4 .");
+        QCOMPARE(calculator.display(), QStringLiteral("1.234,"));
+        press(calculator, "5 6 0");
+        QCOMPARE(calculator.display(), QStringLiteral("1.234,560"));
+        press(calculator, "+ 1 =");
+        QCOMPARE(calculator.expression(), QStringLiteral("1.234,56 + 1"));
+        QCOMPARE(calculator.display(), QStringLiteral("1.235,56"));
+
+        auto *clipboard = QGuiApplication::clipboard();
+        clipboard->setText(QStringLiteral("1.234,56"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("1.234,56"));
+        clipboard->setText(QStringLiteral("1.234"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("1,234"));
+        calculator.copyResult();
+        QCOMPARE(clipboard->text(), QStringLiteral("1.234"));
+    }
+
+    void pastesScientificNotationWithLocalizedDecimalPoint() {
+        Backend calculator(nullptr, QLocale(QStringLiteral("ar_EG")));
+        auto *clipboard = QGuiApplication::clipboard();
+        clipboard->setText(QStringLiteral("1٫5e+20"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("1٫5e+20"));
+        calculator.copyResult();
+        QCOMPARE(clipboard->text(), QStringLiteral("1.5e+20"));
     }
 
     void evaluatesTokens() {
