@@ -9,6 +9,18 @@ A dead-simple calculator built with Qt Quick and C++ that automatically follows 
 
 Install via the Omarchy Package Repository via the `omacalc` package.
 
+### Nix
+
+With Nix's `nix-command` and `flakes` features enabled, the flake supports
+x86_64 Linux without requiring Omarchy or a NixOS configuration:
+
+```sh
+nix build        # Build result/bin/omacalc
+nix run          # Launch the calculator
+nix develop      # Enter the CMake/Qt development environment
+nix flake check  # Build and run the existing tests offscreen
+```
+
 ## Usage
 
 The keypad covers the basics: the four arithmetic operators with the usual
