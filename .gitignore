@@ -1,4 +1,5 @@
 /build/
+/result
 /pkgbuild/pkg/
 /pkgbuild/src/
 *.pkg.tar.*
