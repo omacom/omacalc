@@ -33,6 +33,8 @@ Everything works from the keyboard too:
 - `C` or `Escape` clears.
 - `S` toggles the sign.
 - `Ctrl+C` or `Super+C` copies the result, without separators.
+- `Ctrl+Shift+C` or `Super+Shift+C` copies the session calculation history.
+- `Ctrl+S` or `Super+S` exports the session calculation history as text or CSV.
 - `Ctrl+V` or `Super+V` pastes a number, with or without separators.
 
 Colors follow the current Omarchy theme (`~/.local/state/omarchy/current/theme/colors.toml`)

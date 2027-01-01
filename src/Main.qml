@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 ApplicationWindow {
@@ -15,6 +16,8 @@ ApplicationWindow {
     readonly property bool darkMode: backend.darkMode
     readonly property color pageColor: backend.themeBackground
     readonly property color inkColor: backend.themeForeground
+    readonly property bool dialogOpen: exportHistoryDialog.visible
+        || confirmOverwriteDialog.visible || exportErrorDialog.visible
     // Every hardcoded size in the interface is expressed at the 400 × 568
     // design size; resizing the window scales the whole face with it. The
     // launch size below already includes the desktop text scale. A scale
@@ -40,12 +43,31 @@ ApplicationWindow {
     Shortcut {
         sequences: ["Ctrl+C", "Meta+C"]
         context: Qt.ApplicationShortcut
+        enabled: !win.dialogOpen
         onActivated: backend.copyResult()
+    }
+
+    Shortcut {
+        sequences: ["Ctrl+Shift+C", "Meta+Shift+C"]
+        context: Qt.ApplicationShortcut
+        enabled: !win.dialogOpen
+        onActivated: backend.copyHistory()
+    }
+
+    Shortcut {
+        sequences: ["Ctrl+S", "Meta+S"]
+        context: Qt.ApplicationShortcut
+        enabled: !win.dialogOpen
+        onActivated: {
+            if (backend.hasHistory)
+                exportHistoryDialog.open();
+        }
     }
 
     Shortcut {
         sequences: ["Ctrl+V", "Meta+V"]
         context: Qt.ApplicationShortcut
+        enabled: !win.dialogOpen
         onActivated: backend.pasteNumber()
     }
 
@@ -53,6 +75,45 @@ ApplicationWindow {
         sequence: "Ctrl+Q"
         context: Qt.ApplicationShortcut
         onActivated: win.close()
+    }
+
+    FileDialog {
+        id: exportHistoryDialog
+        fileMode: FileDialog.SaveFile
+        options: FileDialog.DontConfirmOverwrite
+        nameFilters: [qsTr("Text files (*.txt)"), qsTr("CSV files (*.csv)")]
+        onAccepted: {
+            const csvFormat = selectedNameFilter.extensions.indexOf("csv") !== -1;
+            if (backend.exportTargetExists(selectedFile, csvFormat)) {
+                confirmOverwriteDialog.pendingFile = selectedFile;
+                confirmOverwriteDialog.pendingCsv = csvFormat;
+                confirmOverwriteDialog.open();
+            } else if (!backend.exportHistory(selectedFile, csvFormat)) {
+                exportErrorDialog.open();
+            }
+        }
+    }
+
+    MessageDialog {
+        id: confirmOverwriteDialog
+        property url pendingFile
+        property bool pendingCsv: false
+        buttons: MessageDialog.Yes | MessageDialog.No
+        title: qsTr("Replace file?")
+        text: qsTr("%1 already exists. Do you want to replace it?")
+            .arg(backend.exportTargetFileName(pendingFile, pendingCsv))
+        onButtonClicked: function(button, role) {
+            if (button === MessageDialog.Yes
+                    && !backend.exportHistory(pendingFile, pendingCsv))
+                Qt.callLater(function() { exportErrorDialog.open(); });
+        }
+    }
+
+    MessageDialog {
+        id: exportErrorDialog
+        buttons: MessageDialog.Ok
+        title: qsTr("Export failed")
+        text: qsTr("Could not save calculation history to the selected file.")
     }
 
     Item {

@@ -4,10 +4,16 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QQuickStyle>
 #include <QRect>
 #include <QSettings>
+#include <QUrl>
 #include <QVariant>
 #include <cmath>
+#include <memory>
 
 #include "backend.h"
 #include "systemtheme.h"
@@ -559,6 +565,214 @@ private slots:
         QCOMPARE(withInvalidColor.themeAccent(), QStringLiteral("#2077b2"));
         QCOMPARE(withInvalidColor.themeSelection(), QStringLiteral("#2077b2"));
         QVERIFY(!withInvalidColor.darkMode());
+    }
+
+    void emptyHistoryDoesNothing() {
+        Backend calculator;
+        QVERIFY(!calculator.hasHistory());
+        QCOMPARE(calculator.formatHistoryText(), QString());
+        QCOMPARE(calculator.formatHistoryCsv(), QString());
+
+        QClipboard *clipboard = QGuiApplication::clipboard();
+        clipboard->setText(QStringLiteral("existing clipboard"));
+        QVERIFY(!calculator.copyHistory());
+        QCOMPARE(clipboard->text(), QStringLiteral("existing clipboard"));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString filePath = dir.filePath(QStringLiteral("history.txt"));
+        QVERIFY(!calculator.exportHistory(QUrl::fromLocalFile(filePath)));
+        QVERIFY(!QFile::exists(filePath));
+    }
+
+    void recordsHistoryAcrossClearAndChainsWithoutErrorsOrDuplicates() {
+        Backend calculator(nullptr, QLocale(QStringLiteral("en_US")));
+
+        // Pressing equals on a fresh calculator records nothing.
+        press(calculator, "=");
+        QVERIFY(!calculator.hasHistory());
+
+        press(calculator, "6 × 7 = =");
+        QVERIFY(calculator.hasHistory());
+
+        // Chaining records the chained calculation as a second entry.
+        press(calculator, "× 2 =");
+
+        // Errored calculations are not recorded.
+        press(calculator, "clear 1 ÷ 0 =");
+
+        // Clear keeps existing session history intact.
+        press(calculator, "clear 1 2 3 4 × 2 =");
+
+        QCOMPARE(calculator.formatHistoryText(),
+                 QStringLiteral("6 × 7 = 42\n"
+                                "42 × 2 = 84\n"
+                                "1,234 × 2 = 2,468"));
+
+        QCOMPARE(calculator.formatHistoryCsv(),
+                 QStringLiteral("expression,result\r\n"
+                                "6 × 7,42\r\n"
+                                "42 × 2,84\r\n"
+                                "\"1,234 × 2\",2468"));
+    }
+
+    void formatsHistoryInNonUsLocale() {
+        Backend calculator(nullptr, QLocale(QStringLiteral("it_IT")));
+        press(calculator, "1 2 3 4 . 5 6 + 1 =");
+
+        QCOMPARE(calculator.formatHistoryText(),
+                 QStringLiteral("1.234,56 + 1 = 1.235,56"));
+        QCOMPARE(calculator.formatHistoryCsv(),
+                 QStringLiteral("expression,result\r\n"
+                                "\"1.234,56 + 1\",1235.56"));
+    }
+
+    void copiesHistoryToClipboard() {
+        Backend calculator(nullptr, QLocale(QStringLiteral("en_US")));
+        press(calculator, "2 + 3 = clear 1 0 0 0 + 5 =");
+
+        QVERIFY(calculator.copyHistory());
+        QCOMPARE(QGuiApplication::clipboard()->text(),
+                 QStringLiteral("2 + 3 = 5\n1,000 + 5 = 1,005"));
+    }
+
+    void exportsHistoryAsTextAndCsv() {
+        Backend calculator(nullptr, QLocale(QStringLiteral("en_US")));
+        press(calculator, "1 2 3 4 × 2 = clear 1 0 ÷ 4 =");
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+
+        const QString txtPath = dir.filePath(QStringLiteral("session.txt"));
+        QVERIFY(calculator.exportHistory(QUrl::fromLocalFile(txtPath), true));
+        QFile txtFile(txtPath);
+        QVERIFY(txtFile.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(txtFile.readAll()),
+                 QStringLiteral("1,234 × 2 = 2,468\n10 ÷ 4 = 2.5\n"));
+
+        const QString csvPath = dir.filePath(QStringLiteral("session.CSV"));
+        QVERIFY(calculator.exportHistory(QUrl::fromLocalFile(csvPath), false));
+        QFile csvFile(csvPath);
+        QVERIFY(csvFile.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(csvFile.readAll()),
+                 QStringLiteral("expression,result\r\n\"1,234 × 2\",2468\r\n10 ÷ 4,2.5\r\n"));
+
+        // Extensionless paths append .csv or .txt based on the selected filter.
+        const QString noExtPath = dir.filePath(QStringLiteral("history"));
+        const QUrl noExtUrl = QUrl::fromLocalFile(noExtPath);
+        const QString expectedCsvPath = dir.filePath(QStringLiteral("history.csv"));
+        const QString expectedTxtPath = dir.filePath(QStringLiteral("history.txt"));
+
+        // An unrelated existing extensionless "history" file does not cause a
+        // false overwrite check when the resolved target "history.txt" does not exist.
+        QFile unrelatedFile(noExtPath);
+        QVERIFY(unrelatedFile.open(QIODevice::WriteOnly));
+        unrelatedFile.write("unrelated");
+        unrelatedFile.close();
+        QVERIFY(!calculator.exportTargetExists(noExtUrl, false));
+        QVERIFY(!calculator.exportTargetExists(noExtUrl, true));
+
+        QCOMPARE(calculator.exportTargetFileName(noExtUrl, true), QStringLiteral("history.csv"));
+        QVERIFY(calculator.exportHistory(noExtUrl, true));
+        QFile noExtCsvFile(expectedCsvPath);
+        QVERIFY(noExtCsvFile.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(noExtCsvFile.readAll()),
+                 QStringLiteral("expression,result\r\n\"1,234 × 2\",2468\r\n10 ÷ 4,2.5\r\n"));
+
+        // Existing targets report true whether given extensionless or with explicit suffix.
+        QVERIFY(calculator.exportTargetExists(noExtUrl, true));
+        QVERIFY(calculator.exportTargetExists(QUrl::fromLocalFile(expectedCsvPath), true));
+
+        QVERIFY(!calculator.exportTargetExists(noExtUrl, false));
+        QCOMPARE(calculator.exportTargetFileName(noExtUrl, false), QStringLiteral("history.txt"));
+        QVERIFY(calculator.exportHistory(noExtUrl, false));
+        QFile noExtTxtFile(expectedTxtPath);
+        QVERIFY(noExtTxtFile.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(noExtTxtFile.readAll()),
+                 QStringLiteral("1,234 × 2 = 2,468\n10 ÷ 4 = 2.5\n"));
+        QVERIFY(calculator.exportTargetExists(noExtUrl, false));
+        QVERIFY(calculator.exportTargetExists(QUrl::fromLocalFile(expectedTxtPath), false));
+
+        // Existing directories are not replaceable files and fail export cleanly.
+        const QString dirTargetPath = dir.filePath(QStringLiteral("subdir.txt"));
+        QVERIFY(QDir().mkpath(dirTargetPath));
+        const QUrl dirTargetUrl = QUrl::fromLocalFile(dirTargetPath);
+        QVERIFY(!calculator.exportTargetExists(dirTargetUrl, false));
+        QVERIFY(!calculator.exportHistory(dirTargetUrl, false));
+
+        // Broken symlinks are detected as existing targets so they aren't silently overwritten.
+        const QString brokenLinkPath = dir.filePath(QStringLiteral("dangling.txt"));
+        QVERIFY(QFile::link(QStringLiteral("/nonexistent/omacalc-target"), brokenLinkPath));
+        QVERIFY(calculator.exportTargetExists(QUrl::fromLocalFile(brokenLinkPath), false));
+
+        // Empty history never reports a target to overwrite.
+        Backend emptyCalculator;
+        QVERIFY(!emptyCalculator.exportTargetExists(noExtUrl, true));
+
+        // Plain local path URLs (empty scheme) are also accepted.
+        const QString plainPath = dir.filePath(QStringLiteral("plain.txt"));
+        QVERIFY(calculator.exportHistory(QUrl(plainPath)));
+        QVERIFY(QFile::exists(plainPath));
+
+        // Invalid, empty, non-local, and unwritable paths fail cleanly.
+        QVERIFY(!calculator.exportHistory(QUrl()));
+        QVERIFY(!calculator.exportHistory(QUrl(QStringLiteral("https://example.com/history.txt"))));
+        const QString missingDirPath = dir.filePath(QStringLiteral("no-such-dir/history.txt"));
+        QVERIFY(!calculator.exportHistory(QUrl::fromLocalFile(missingDirPath)));
+        QVERIFY(!QFile::exists(missingDirPath));
+    }
+
+    void capsSessionHistorySize() {
+        Backend calculator;
+        for (int i = 1; i <= 505; ++i) {
+            calculator.pressKey(QStringLiteral("clear"));
+            const QString digits = QString::number(i);
+            for (const QChar digit : digits)
+                calculator.pressKey(QString(digit));
+            calculator.pressKey(QStringLiteral("="));
+        }
+
+        const QStringList lines = calculator.formatHistoryText().split(QLatin1Char('\n'));
+        QCOMPARE(lines.size(), 500);
+        QCOMPARE(lines.first(), QStringLiteral("6 = 6"));
+        QCOMPARE(lines.last(), QStringLiteral("505 = 505"));
+    }
+
+    void loadsMainQmlWithoutErrors() {
+        const QByteArray originalPlatformTheme = qgetenv("QT_QPA_PLATFORMTHEME");
+        struct PlatformThemeRestorer {
+            QByteArray value;
+            ~PlatformThemeRestorer() {
+                if (value.isNull())
+                    qunsetenv("QT_QPA_PLATFORMTHEME");
+                else
+                    qputenv("QT_QPA_PLATFORMTHEME", value);
+            }
+        } restorePlatformTheme{originalPlatformTheme};
+        QVERIFY(qputenv("QT_QPA_PLATFORMTHEME", "generic"));
+
+        QQuickStyle::setStyle(QStringLiteral("Material"));
+
+        Backend calculator;
+        QQmlEngine engine;
+        QStringList warnings;
+        QObject::connect(&engine, &QQmlEngine::warnings, this,
+                         [&warnings](const QList<QQmlError> &errors) {
+            for (const QQmlError &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty(QStringLiteral("backend"), &calculator);
+
+        const QString mainQml = QFINDTESTDATA("../src/Main.qml");
+        QVERIFY(!mainQml.isEmpty());
+
+        QQmlComponent component(&engine, QUrl::fromLocalFile(mainQml));
+        QVERIFY2(component.status() == QQmlComponent::Ready,
+                 qPrintable(component.errorString()));
+
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root != nullptr, qPrintable(component.errorString()));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join(QLatin1Char('\n'))));
     }
 
 private:
