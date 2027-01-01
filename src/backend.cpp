@@ -130,7 +130,63 @@ QString Backend::currentValue() const {
     return QStringLiteral("0");
 }
 
+Backend::State Backend::captureState() const {
+    return {
+        m_tokens,
+        m_entry,
+        m_result,
+        m_resultValue,
+        m_evaluatedExpression,
+        m_justEvaluated,
+        m_errored,
+    };
+}
+
+void Backend::restoreState(const State &state) {
+    m_tokens = state.tokens;
+    m_entry = state.entry;
+    m_result = state.result;
+    m_resultValue = state.resultValue;
+    m_evaluatedExpression = state.evaluatedExpression;
+    m_justEvaluated = state.justEvaluated;
+    m_errored = state.errored;
+}
+
+void Backend::pushUndo(const State &state) {
+    if (m_undoStack.size() >= maxUndoDepth)
+        m_undoStack.removeFirst();
+    m_undoStack.append(state);
+}
+
+void Backend::commitChange(const State &previous) {
+    if (captureState() == previous)
+        return;
+
+    pushUndo(previous);
+    m_redoStack.clear();
+    emit calculationChanged();
+}
+
+void Backend::undo() {
+    if (m_undoStack.isEmpty())
+        return;
+
+    m_redoStack.append(captureState());
+    restoreState(m_undoStack.takeLast());
+    emit calculationChanged();
+}
+
+void Backend::redo() {
+    if (m_redoStack.isEmpty())
+        return;
+
+    pushUndo(captureState());
+    restoreState(m_redoStack.takeLast());
+    emit calculationChanged();
+}
+
 void Backend::pressKey(const QString &key) {
+    const State previous = captureState();
     if (key.size() == 1 && key.at(0).isDigit()) {
         pressDigit(key);
     } else if (key == QStringLiteral(".")) {
@@ -159,7 +215,7 @@ void Backend::pressKey(const QString &key) {
         return;
     }
 
-    emit calculationChanged();
+    commitChange(previous);
 }
 
 void Backend::pressDigit(const QString &digit) {
@@ -509,10 +565,11 @@ void Backend::pasteNumber() {
     if (!ok || !std::isfinite(value))
         return;
 
+    const State previous = captureState();
     if (m_errored || m_justEvaluated)
         pressClear();
     m_entry = formatNumber(value);
-    emit calculationChanged();
+    commitChange(previous);
 }
 
 QVariantMap Backend::defaultWindowSize() const {
