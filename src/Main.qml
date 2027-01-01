@@ -50,6 +50,18 @@ ApplicationWindow {
     }
 
     Shortcut {
+        sequences: ["Ctrl+Z", "Meta+Z"]
+        context: Qt.ApplicationShortcut
+        onActivated: backend.undo()
+    }
+
+    Shortcut {
+        sequences: ["Ctrl+Shift+Z", "Meta+Shift+Z", "Ctrl+Y", "Meta+Y"]
+        context: Qt.ApplicationShortcut
+        onActivated: backend.redo()
+    }
+
+    Shortcut {
         sequence: "Ctrl+Q"
         context: Qt.ApplicationShortcut
         onActivated: win.close()

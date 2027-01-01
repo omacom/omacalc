@@ -512,6 +512,203 @@ private slots:
         QCOMPARE(Backend::formatNumber(1e15), QStringLiteral("1e+15"));
     }
 
+    void undoesAndRedoesCalculationSteps() {
+        Backend calculator;
+        QSignalSpy spy(&calculator, &Backend::calculationChanged);
+
+        // Fresh calculator starts with empty stacks; undo/redo are safe no-ops.
+        QVERIFY(!calculator.canUndo());
+        QVERIFY(!calculator.canRedo());
+        calculator.undo();
+        calculator.redo();
+        QCOMPARE(spy.count(), 0);
+        QCOMPARE(calculator.display(), QStringLiteral("0"));
+        QCOMPARE(calculator.expression(), QString());
+
+        press(calculator, "1 2 + 3 =");
+        QCOMPARE(calculator.display(), QStringLiteral("15"));
+        QCOMPARE(calculator.expression(), QStringLiteral("12 + 3"));
+        QVERIFY(calculator.canUndo());
+        QVERIFY(!calculator.canRedo());
+
+        // Undo '=' restores the pre-evaluation expression and entry.
+        calculator.undo();
+        QCOMPARE(calculator.display(), QStringLiteral("3"));
+        QCOMPARE(calculator.expression(), QStringLiteral("12 +"));
+        QVERIFY(calculator.canUndo());
+        QVERIFY(calculator.canRedo());
+
+        // Undo '3' restores the pending operator with previous operand displayed.
+        calculator.undo();
+        QCOMPARE(calculator.display(), QStringLiteral("12"));
+        QCOMPARE(calculator.expression(), QStringLiteral("12 +"));
+
+        // Undo '+' restores the first operand before the operator.
+        calculator.undo();
+        QCOMPARE(calculator.display(), QStringLiteral("12"));
+        QCOMPARE(calculator.expression(), QString());
+
+        // Undo '2' and '1' return to fresh zero.
+        calculator.undo();
+        QCOMPARE(calculator.display(), QStringLiteral("1"));
+        calculator.undo();
+        QCOMPARE(calculator.display(), QStringLiteral("0"));
+        QVERIFY(!calculator.canUndo());
+        QVERIFY(calculator.canRedo());
+
+        // Redo all the way back to the evaluated result.
+        calculator.redo();
+        QCOMPARE(calculator.display(), QStringLiteral("1"));
+        calculator.redo();
+        QCOMPARE(calculator.display(), QStringLiteral("12"));
+        calculator.redo();
+        QCOMPARE(calculator.expression(), QStringLiteral("12 +"));
+        calculator.redo();
+        QCOMPARE(calculator.display(), QStringLiteral("3"));
+        calculator.redo();
+        QCOMPARE(calculator.display(), QStringLiteral("15"));
+        QCOMPARE(calculator.expression(), QStringLiteral("12 + 3"));
+        QVERIFY(calculator.canUndo());
+        QVERIFY(!calculator.canRedo());
+
+        // Redo on empty redo stack is a no-op.
+        const int signalsBefore = spy.count();
+        calculator.redo();
+        QCOMPARE(spy.count(), signalsBefore);
+    }
+
+    void undoesAccidentalClearAndError() {
+        Backend calculator;
+        press(calculator, "4 2 × 3 + 7");
+        QCOMPARE(calculator.display(), QStringLiteral("7"));
+        QCOMPARE(calculator.expression(), QStringLiteral("42 × 3 +"));
+
+        press(calculator, "clear");
+        QCOMPARE(calculator.display(), QStringLiteral("0"));
+        QCOMPARE(calculator.expression(), QString());
+
+        // Undo recovers the full pending expression and current entry.
+        calculator.undo();
+        QCOMPARE(calculator.display(), QStringLiteral("7"));
+        QCOMPARE(calculator.expression(), QStringLiteral("42 × 3 +"));
+        press(calculator, "=");
+        QCOMPARE(calculator.display(), QStringLiteral("133"));
+
+        // Undo recovers from an Error state back to the pre-equals entry.
+        press(calculator, "clear 1 ÷ 0 =");
+        QCOMPARE(calculator.display(), QStringLiteral("Error"));
+        QCOMPARE(calculator.expression(), QStringLiteral("1 ÷ 0"));
+
+        calculator.undo();
+        QCOMPARE(calculator.display(), QStringLiteral("0"));
+        QCOMPARE(calculator.expression(), QStringLiteral("1 ÷"));
+        press(calculator, "backspace 2 =");
+        QCOMPARE(calculator.display(), QStringLiteral("0.5"));
+    }
+
+    void undoesAndRedoesPaste() {
+        Backend calculator;
+        QClipboard *clipboard = QGuiApplication::clipboard();
+
+        press(calculator, "1 0 +");
+        clipboard->setText(QStringLiteral("42.5"));
+        calculator.pasteNumber();
+        QCOMPARE(calculator.display(), QStringLiteral("42.5"));
+        QCOMPARE(calculator.expression(), QStringLiteral("10 +"));
+
+        calculator.undo();
+        QCOMPARE(calculator.display(), QStringLiteral("10"));
+        QCOMPARE(calculator.expression(), QStringLiteral("10 +"));
+        QVERIFY(calculator.canRedo());
+
+        calculator.redo();
+        QCOMPARE(calculator.display(), QStringLiteral("42.5"));
+        QCOMPARE(calculator.expression(), QStringLiteral("10 +"));
+    }
+
+    void newInputClearsRedoAndNoOpsPreserveStacks() {
+        Backend calculator;
+        QClipboard *clipboard = QGuiApplication::clipboard();
+
+        // No-ops at fresh zero do not populate undo.
+        press(calculator, "clear = backspace unknown");
+        clipboard->setText(QStringLiteral("not a number"));
+        calculator.pasteNumber();
+        QVERIFY(!calculator.canUndo());
+        QVERIFY(!calculator.canRedo());
+
+        press(calculator, "1 . 5 + 2 =");
+        QCOMPARE(calculator.display(), QStringLiteral("3.5"));
+
+        // Repeated '=' after evaluation is a no-op.
+        press(calculator, "=");
+        calculator.undo();
+        QCOMPARE(calculator.display(), QStringLiteral("2"));
+        QCOMPARE(calculator.expression(), QStringLiteral("1.5 +"));
+        QVERIFY(calculator.canRedo());
+
+        // No-ops after undo do not push snapshots or clear the redo stack.
+        press(calculator, "unknown");
+        clipboard->setText(QStringLiteral("garbage"));
+        calculator.pasteNumber();
+        QVERIFY(calculator.canRedo());
+
+        // Duplicate decimal point is a no-op and preserves redo.
+        press(calculator, "clear 1 . 5");
+        calculator.undo();
+        QCOMPARE(calculator.display(), QStringLiteral("1."));
+        QVERIFY(calculator.canRedo());
+        press(calculator, ".");
+        QCOMPARE(calculator.display(), QStringLiteral("1."));
+        QVERIFY(calculator.canRedo());
+
+        // A real change after undo clears the redo stack.
+        press(calculator, "9");
+        QCOMPARE(calculator.display(), QStringLiteral("1.9"));
+        QVERIFY(!calculator.canRedo());
+        QVERIFY(calculator.canUndo());
+    }
+
+    void preservesFullPrecisionAcrossUndo() {
+        Backend calculator;
+        press(calculator, "1 ÷ 3 = × 3 =");
+        QCOMPARE(calculator.display(), QStringLiteral("1"));
+
+        // Undo back to the '1 ÷ 3 =' result and chain again.
+        calculator.undo();
+        calculator.undo();
+        calculator.undo();
+        QCOMPARE(calculator.expression(), QStringLiteral("1 ÷ 3"));
+        press(calculator, "× 3 =");
+        QCOMPARE(calculator.display(), QStringLiteral("1"));
+    }
+
+    void capsUndoHistoryDepth() {
+        Backend calculator;
+        for (int i = 0; i < 150; ++i) {
+            press(calculator, "1 clear");
+        }
+        QVERIFY(calculator.canUndo());
+
+        int steps = 0;
+        while (calculator.canUndo()) {
+            calculator.undo();
+            ++steps;
+        }
+        QCOMPARE(steps, 100);
+        QVERIFY(!calculator.canUndo());
+        QVERIFY(calculator.canRedo());
+
+        // Redoing all capped steps works cleanly back to the latest state.
+        int redoSteps = 0;
+        while (calculator.canRedo()) {
+            calculator.redo();
+            ++redoSteps;
+        }
+        QCOMPARE(redoSteps, 100);
+        QCOMPARE(calculator.display(), QStringLiteral("0"));
+    }
+
     void loadsCurrentOmarchyTheme() {
         QTemporaryDir homeDirectory;
         QVERIFY(homeDirectory.isValid());

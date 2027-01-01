@@ -34,6 +34,8 @@ Everything works from the keyboard too:
 - `S` toggles the sign.
 - `Ctrl+C` or `Super+C` copies the result, without separators.
 - `Ctrl+V` or `Super+V` pastes a number, with or without separators.
+- `Ctrl+Z` or `Super+Z` undoes the last change.
+- `Ctrl+Shift+Z`, `Super+Shift+Z`, `Ctrl+Y`, or `Super+Y` redoes.
 
 Colors follow the current Omarchy theme (`~/.local/state/omarchy/current/theme/colors.toml`)
 and re-tint live when the theme changes. Text follows the desktop text size —
