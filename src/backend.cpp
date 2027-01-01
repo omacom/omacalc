@@ -4,15 +4,19 @@
 #include <QColor>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QLocale>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSettings>
 #include <QTextStream>
 #include <QVariantMap>
 #include <cmath>
 
 namespace {
+constexpr int maxHistoryEntries = 500;
+
 const QString plusSign = QStringLiteral("+");
 const QString minusSign = QStringLiteral("−");
 const QString multiplySign = QStringLiteral("×");
@@ -63,6 +67,40 @@ QString sealNumber(const QString &entry) {
 // 1e-07. It is a whole value: typing must not edit its exponent.
 bool inExponentForm(const QString &entry) {
     return entry.contains(QLatin1Char('e'));
+}
+
+QString csvField(const QString &field) {
+    const bool needsQuotes = field.contains(QLatin1Char(','))
+        || field.contains(QLatin1Char('"'))
+        || field.contains(QLatin1Char('\n'))
+        || field.contains(QLatin1Char('\r'));
+    if (!needsQuotes)
+        return field;
+
+    QString escaped = field;
+    escaped.replace(QLatin1Char('"'), QStringLiteral("\"\""));
+    return QLatin1Char('"') + escaped + QLatin1Char('"');
+}
+
+QString localPathFromUrl(const QUrl &fileUrl) {
+    if (!fileUrl.isValid())
+        return {};
+    if (fileUrl.isLocalFile())
+        return fileUrl.toLocalFile();
+    if (fileUrl.scheme().isEmpty())
+        return fileUrl.toString(QUrl::PreferLocalFile);
+    return {};
+}
+
+QString resolveExportPath(const QString &filePath, bool csvFormat) {
+    if (filePath.isEmpty())
+        return {};
+
+    const QFileInfo info(filePath);
+    const QString name = info.fileName();
+    if (info.suffix().isEmpty() && !name.isEmpty() && !name.endsWith(QLatin1Char('.')))
+        return filePath + (csvFormat ? QStringLiteral(".csv") : QStringLiteral(".txt"));
+    return filePath;
 }
 }
 
@@ -256,6 +294,7 @@ void Backend::pressEquals() {
         m_resultValue = value;
         m_result = formatNumber(value);
         m_justEvaluated = true;
+        recordHistory(m_evaluatedExpression, m_result);
     }
     m_tokens.clear();
     m_entry.clear();
@@ -355,6 +394,12 @@ void Backend::beginEditingAfterResult() {
     m_entry = m_result;
     m_tokens.clear();
     clearEvaluation();
+}
+
+void Backend::recordHistory(const QString &expression, const QString &result) {
+    while (m_history.size() >= maxHistoryEntries)
+        m_history.removeFirst();
+    m_history.append({expression, result});
 }
 
 void Backend::clearEvaluation() {
@@ -472,6 +517,94 @@ QString Backend::displayNumber(const QString &number) const {
 void Backend::copyResult() const {
     if (QClipboard *clipboard = QGuiApplication::clipboard())
         clipboard->setText(plainDisplay());
+}
+
+QString Backend::formatHistoryText() const {
+    if (m_history.isEmpty())
+        return {};
+
+    QStringList lines;
+    lines.reserve(m_history.size());
+    for (const HistoryEntry &entry : m_history) {
+        lines << entry.expression + QStringLiteral(" = ") + displayNumber(entry.result);
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+QString Backend::formatHistoryCsv() const {
+    if (m_history.isEmpty())
+        return {};
+
+    QStringList lines;
+    lines.reserve(m_history.size() + 1);
+    lines << QStringLiteral("expression,result");
+    for (const HistoryEntry &entry : m_history) {
+        lines << csvField(entry.expression) + QLatin1Char(',') + csvField(entry.result);
+    }
+    return lines.join(QStringLiteral("\r\n"));
+}
+
+bool Backend::copyHistory() const {
+    if (m_history.isEmpty())
+        return false;
+
+    QClipboard *clipboard = QGuiApplication::clipboard();
+    if (!clipboard)
+        return false;
+
+    clipboard->setText(formatHistoryText());
+    return true;
+}
+
+bool Backend::exportTargetExists(const QUrl &fileUrl, bool csvFormat) const {
+    if (m_history.isEmpty())
+        return false;
+
+    const QString resolvedPath = resolveExportPath(localPathFromUrl(fileUrl), csvFormat);
+    if (resolvedPath.isEmpty())
+        return false;
+
+    const QFileInfo resolvedInfo(resolvedPath);
+    if (resolvedInfo.isDir())
+        return false;
+    return resolvedInfo.exists() || resolvedInfo.isSymLink();
+}
+
+QString Backend::exportTargetFileName(const QUrl &fileUrl, bool csvFormat) const {
+    const QString resolvedPath = resolveExportPath(localPathFromUrl(fileUrl), csvFormat);
+    if (resolvedPath.isEmpty())
+        return {};
+    return QFileInfo(resolvedPath).fileName();
+}
+
+bool Backend::exportHistory(const QUrl &fileUrl, bool csvFormat) const {
+    const QString resolvedPath = resolveExportPath(localPathFromUrl(fileUrl), csvFormat);
+    return exportHistoryToPath(resolvedPath, csvFormat);
+}
+
+bool Backend::exportHistoryToPath(const QString &filePath, bool csvFormat) const {
+    if (m_history.isEmpty() || filePath.isEmpty())
+        return false;
+
+    bool useCsv = csvFormat;
+    if (filePath.endsWith(QStringLiteral(".csv"), Qt::CaseInsensitive))
+        useCsv = true;
+    else if (filePath.endsWith(QStringLiteral(".txt"), Qt::CaseInsensitive))
+        useCsv = false;
+
+    const QString content = useCsv
+        ? formatHistoryCsv() + QStringLiteral("\r\n")
+        : formatHistoryText() + QLatin1Char('\n');
+    const QByteArray bytes = content.toUtf8();
+
+    QSaveFile file(filePath);
+    if (!file.open(QIODevice::WriteOnly))
+        return false;
+    if (file.write(bytes) != bytes.size()) {
+        file.cancelWriting();
+        return false;
+    }
+    return file.commit();
 }
 
 // Paste replaces the current entry when the clipboard holds a number,
